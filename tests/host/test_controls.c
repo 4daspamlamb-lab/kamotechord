@@ -224,7 +224,7 @@ void test_velocity_faders(void)
     host_clear(); kk.encoder[0] = 1; kk.encoder[7] = -2; frames(2, 20); groove_midi_poll();
     CHECK(out_count(USB, CC15, KK_CC_MACRO) == 1 && out_count(USB, CC15, KK_CC_MACRO + 7) == 1 && kk.scale.scale == sc && kk.master == kk.master,
           "E1 / E8 -> macro 1 / 8 (CC 55 / 62)");
-    host_in(0xBF, KK_HOST_NAME_CC, 9); for (const char *c = "Cutoff"; *c; ++c) host_in(0xBF, KK_HOST_CHAR_CC, (uint8_t)*c);
+    host_in(0xBF, KK_HOST_NAME_CC, 9); for (const char *c = "Cutoff"; *c; ++c) host_in(0xBF, KK_HOST_CHAR_CC, (uint8_t)*c); host_in(0xBF, KK_HOST_NAME_END_CC, 6);   /* 1.08: committed by its length */
     host_in(0xBF, KK_HOST_MACRO_CC, 0); host_in(0xBF, KK_HOST_MACRO_VALUE_CC, 63); frames(3, 20);
     { unsigned ix, val = kk_midi_macro(&ix); CHECK(val == 63 && ix == 0 && !strcmp(kk_midi_track_name(9), "Cutoff"), "macro reply stored (name, value)"); }
     /* SHIFT (top C) held: E1 BPM, E2-E5 effects (CC 40-43), E8 master. */

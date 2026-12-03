@@ -330,8 +330,9 @@ class T(unittest.TestCase):
         self.assertEqual(values, [1, int(round(10 / 128.0 * 126))])       # next tick: the latest value, once
         for _ in range(8): self.s.update_display()
         self.assertEqual(len(self.s._param_q), 0)                          # the page followed
-        self.s.update_display(); self.s.sent.clear(); deliver((0xBE, 55, 65)); self.s.update_display()
-        self.assertNotIn((0xBF, NAME_CC, 9), self.s.sent)                  # same parameter: its name is not resent
+        self.s.update_display(); self.s.sent.clear(); deliver((0xBE, 55, 65))
+        self.assertIn((0xBF, NAME_CC, 9), self.s.sent)                     # 1.08: name + value every time (repairs losses)
+        self.assertIn((0xBF, 98, len('Parameter nu')), self.s.sent)        # with the commit marker (12 letters)
 
     def test_unmapped_rack_shows_the_instrument(self):
         """1.05: a rack without mapped macros: the knobs control the instrument inside."""

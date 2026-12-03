@@ -524,7 +524,9 @@ void test_chord_keys(void)
 static void host_name(unsigned slot, const char *text)
 {
     host_in(0xBF, KK_HOST_NAME_CC, (uint8_t)slot);
-    while (*text) host_in(0xBF, KK_HOST_CHAR_CC, (uint8_t)*text++);
+    unsigned n = 0;
+    while (*text) { host_in(0xBF, KK_HOST_CHAR_CC, (uint8_t)*text++); ++n; }
+    if (slot >= KK_SLOT_PARAM) host_in(0xBF, KK_HOST_NAME_END_CC, (uint8_t)n);   /* 1.08: commit */
 }
 void test_device_knobs(void)
 {
@@ -549,6 +551,13 @@ void test_device_knobs(void)
     host_in(0xBF, KK_HOST_MACRO_CC, 2); host_in(0xBF, KK_HOST_MACRO_VALUE_CC, 80);
     frames(10, 20); shot("param_view");
     CHECK(kk_screen_param_knob() == 2 && !kk_screen_popup()[0], "the view, no old pop-up");
+    /* 1.08: a name that lost a letter is not kept; a value without its knob number is ignored */
+    host_in(0xBF, KK_HOST_NAME_CC, KK_SLOT_VALUE); host_in(0xBF, KK_HOST_CHAR_CC, '9'); host_in(0xBF, KK_HOST_NAME_END_CC, 4);
+    CHECK(!strcmp(kk_midi_track_name(KK_SLOT_VALUE), "1.20 kHz"), "damaged value text dropped (%s)", kk_midi_track_name(KK_SLOT_VALUE));
+    { unsigned idx; host_in(0xBF, KK_HOST_MACRO_VALUE_CC, 5);
+      CHECK(kk_midi_macro(&idx) == 80 && idx == 2, "a value without its knob number is ignored"); }
+    host_name(KK_SLOT_VALUE, "2.40 kHz");
+    CHECK(!strcmp(kk_midi_track_name(KK_SLOT_VALUE), "2.40 kHz"), "a complete one is kept");
     frames(150, 20);
     /* SHIFT + < / > = bank; SHIFT + OCT = device; no undo / redo / octave */
     int oct = kk.octave;

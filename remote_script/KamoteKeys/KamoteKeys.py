@@ -72,6 +72,8 @@ BANK_INDEX_CC, BANK_COUNT_CC = 96, 97    # 1.04: ch 16 to the keyboard: bank sho
 # 1.04 name slots (ch 16 CC 111 + 112): 9 parameter turned, 10 its value text,
 # 11 device name, 12 bank name, 13..20 the 8 knobs' parameter names.
 SLOT_PARAM, SLOT_VALUE, SLOT_DEVICE, SLOT_BANK, SLOT_KNOBS = 9, 10, 11, 12, 13
+NAME_END_CC = 98       # 1.08: after a name in slots 9+: its length (the keyboard keeps it only if complete)
+HEAL_TICKS = 4         # 1.08: one page name resent every 4 ticks (repairs anything lost)
 PARAM_BUDGET = 32      # 1.06/1.07: page messages per display tick (the keyboard buffers 128); the knob's answer goes first
 STEP_EDIT_CC = 20                        # 0.91: ch 14 CC 20 / 21 / 22 = held steps' velocity / length / repeats
 STEP_AUTO_CC, STEP_AUTO_STATE_CC = 30, 38   # 0.93: ch 14 CC 30-37 = held steps' macro automation; CC 38 = AUTO on / off
@@ -173,6 +175,7 @@ class KamoteKeys(ControlSurface):
         self._page_sent = None           # 1.04: last device / bank / knob names sent to the screen
         self._param_q = deque()          # 1.06: knob-screen messages, paced (see PARAM_BUDGET)
         self._param_fast = deque()       # 1.07: the knob's answer (name, value), sent first
+        self._heal_tick = self._heal_next = 0   # 1.08: slow re-send of the page names
         self._param_dirty = None         # 1.06: knob turned since the last tick (its reply is coalesced)
         self._replied_this_tick = False  # 1.07: one immediate reply per tick, the rest coalesced
         self._knob_undo_at = None        # time of the last knob step while a knob undo step is open
@@ -913,16 +916,35 @@ class KamoteKeys(ControlSurface):
         self._send_param_page(force=True)
         self._status('KamoteKeys: device %s' % devices[i].name)
 
+    def _name_group(self, slot, text):
+        group = [(0xB0 | CLIP_CHANNEL, NAME_CC, slot)] + [(0xB0 | CLIP_CHANNEL, CHAR_CC, ord(c)) for c in text]
+        if slot >= SLOT_PARAM:
+            group.append((0xB0 | CLIP_CHANNEL, NAME_END_CC, len(text)))   # 1.08: commit marker
+        return group
+
     def _send_name(self, slot, text, fast=False):
-        """1.06: only when the text changed, and paced (one message per letter).
-        1.07: fast = the knob's answer, sent before the page names."""
+        """1.06: paced, one message per letter, a name never split.
+        1.07: fast = the knob's answer, sent before the page names (1.08:
+        always sent, so a lost message is repaired on the next step).
+        Page names only when they change (and slowly re-sent, see _heal)."""
         text = self._ascii(text)
-        if self._names_sent.get(slot) == text:
+        if not fast and self._names_sent.get(slot) == text:
             return
         self._names_sent[slot] = text
-        # One group per name: a name is never split across ticks (other names in between would mix in).
-        group = [(0xB0 | CLIP_CHANNEL, NAME_CC, slot)] + [(0xB0 | CLIP_CHANNEL, CHAR_CC, ord(c)) for c in text]
-        (self._param_fast if fast else self._param_q).append(group)
+        (self._param_fast if fast else self._param_q).append(self._name_group(slot, text))
+
+    def _heal(self):
+        """1.08: re-send one page name (round robin) when nothing else waits."""
+        if self._param_q or self._param_fast or self._page_sent is None:
+            return
+        self._heal_tick = (self._heal_tick + 1) % HEAL_TICKS
+        if self._heal_tick:
+            return
+        slots = list(range(SLOT_DEVICE, SLOT_KNOBS + 8))
+        slot = slots[self._heal_next % len(slots)]
+        self._heal_next += 1
+        if slot in self._names_sent:
+            self._param_q.append(self._name_group(slot, self._names_sent[slot]))
 
     def _flush_params(self):
         """1.06: the coalesced knob reply, then up to PARAM_BUDGET queued messages."""
@@ -941,13 +963,18 @@ class KamoteKeys(ControlSurface):
 
     @staticmethod
     def _value_text(param):
-        try:
-            return param.str_for_value(param.value)
-        except Exception:
+        """Live's own value text ("1.20 kHz"); 1.08: never empty."""
+        for get in (lambda: param.str_for_value(param.value), lambda: str(param)):
             try:
-                return str(param)
+                text = str(get() or '').strip()
+                if text and not text.startswith('<'):
+                    return text
             except Exception:
-                return ''
+                pass
+        try:
+            return '%.2f' % float(param.value)
+        except Exception:
+            return '?'
 
     def _send_param_page(self, force=False):
         """Device name, bank and the 8 knob names for the screen (only on change)."""
@@ -1612,6 +1639,7 @@ class KamoteKeys(ControlSurface):
         # actions, project loads and track insertion or reordering.
         self._ticks += 1
         self._replied_this_tick = False
+        self._heal()
         self._flush_params()             # 1.06: knob screen first, paced
         if self._ticks >= FULL_REFRESH_TICKS:
             self._ticks = 0

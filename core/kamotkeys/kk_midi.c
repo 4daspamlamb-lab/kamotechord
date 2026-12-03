@@ -20,6 +20,11 @@ static uint8_t tempo_msb, host_scene, host_highlight = 127;
 static char track_names[KK_NAME_SLOTS][KK_TRACK_NAME_LEN + 1];   /* 0.81: slots 0..7 shown, 8 = selected; 0.93: 9 = last macro touched */
 static uint8_t macro_index, macro_value = 255; static uint32_t macro_revision, page_revision;
 static uint8_t bank_index, bank_count;   /* 1.04 */
+/* 1.08: names in slots 9+ (the knob screen) are staged and kept only when
+ * the end marker confirms every letter arrived; a value counts only right
+ * after its knob number. A lost MIDI message then never shows half a name
+ * or one knob's value on another. */
+static char stage[KK_TRACK_NAME_LEN + 1]; static uint8_t stage_len, macro_pending;
 static uint8_t name_slot = 255, name_pos, sel_track;
 static uint8_t clip_notes[128];          /* 0.89: notes the selected clip plays (display only) */
 static uint8_t fx_values[4] = {255, 255, 255, 255};   /* 0.82: last reply per effect */
@@ -191,21 +196,30 @@ int kk_midi_input(unsigned source, const uint8_t *m, size_t n)
         } else if (type == 0xb0 && d1 >= KK_COPY_KIND_CC && d1 <= KK_HOST_ARRANGE_CC) {
             copy_info[d1 - KK_COPY_KIND_CC] = (uint8_t)d2; ++input_revision;
         } else if (type == 0xb0 && d1 == KK_HOST_NAME_CC) {
-            name_slot = (uint8_t)(d2 < KK_NAME_SLOTS ? d2 : 255); name_pos = 0;
-            if (name_slot < KK_NAME_SLOTS) track_names[name_slot][0] = 0;
-            if (name_slot >= KK_SLOT_DEVICE && name_slot < KK_NAME_SLOTS) ++page_revision;
-            ++input_revision;
+            name_slot = (uint8_t)(d2 < KK_NAME_SLOTS ? d2 : 255); name_pos = 0; stage_len = 0;
+            if (name_slot < KK_SLOT_PARAM) track_names[name_slot][0] = 0, ++input_revision;
         } else if (type == 0xb0 && d1 == KK_HOST_CHAR_CC) {
-            if (name_slot < KK_NAME_SLOTS && name_pos < KK_TRACK_NAME_LEN && d2 >= 32 && d2 < 127) {
+            if (name_slot >= KK_SLOT_PARAM && name_slot < KK_NAME_SLOTS) {
+                if (stage_len < KK_TRACK_NAME_LEN && d2 >= 32 && d2 < 127) stage[stage_len++] = (char)d2;
+                else stage_len = 255;                     /* too long or not a letter: never kept */
+            } else if (name_slot < KK_NAME_SLOTS && name_pos < KK_TRACK_NAME_LEN && d2 >= 32 && d2 < 127) {
                 track_names[name_slot][name_pos++] = (char)d2; track_names[name_slot][name_pos] = 0;
                 ++input_revision;
             }
+        } else if (type == 0xb0 && d1 == KK_HOST_NAME_END_CC) {
+            if (name_slot >= KK_SLOT_PARAM && name_slot < KK_NAME_SLOTS && stage_len == d2) {
+                memcpy(track_names[name_slot], stage, stage_len); track_names[name_slot][stage_len] = 0;
+                if (name_slot >= KK_SLOT_DEVICE) ++page_revision;
+                ++input_revision;
+            }
+            name_slot = 255;
         } else if (type == 0xb0 && d1 >= KK_HOST_FX_CC && d1 < KK_HOST_FX_CC + 4U) {
             fx_values[d1 - KK_HOST_FX_CC] = (uint8_t)d2; ++fx_revision; ++input_revision;
         } else if (type == 0xb0 && d1 == KK_HOST_MACRO_CC) {
-            macro_index = (uint8_t)(d2 & 7);
+            macro_pending = (uint8_t)(0x80U | (d2 & 7U));
         } else if (type == 0xb0 && d1 == KK_HOST_MACRO_VALUE_CC) {
-            macro_value = (uint8_t)d2; ++macro_revision; ++input_revision;
+            if (macro_pending) { macro_index = macro_pending & 7U; macro_value = (uint8_t)d2; ++macro_revision; ++input_revision; }
+            macro_pending = 0;
         } else if (type == 0xb0 && (d1 == KK_HOST_BANK_CC || d1 == KK_HOST_BANKS_CC)) {
             if (d1 == KK_HOST_BANK_CC) bank_index = (uint8_t)d2; else bank_count = (uint8_t)d2;
             ++page_revision; ++input_revision;

@@ -12,7 +12,7 @@
 #define KK_CONFIG_H
 
 #define KAMOTKEYS_NAME "KamoteKeys"
-#define KAMOTKEYS_VERSION "1.07" KK_DEVICE_SUFFIX
+#define KAMOTKEYS_VERSION "1.08" KK_DEVICE_SUFFIX
 #define KAMOTKEYS_TITLE KAMOTKEYS_NAME " " KAMOTKEYS_VERSION
 
 /* MIDI channels, zero based (channel 1 = 0). */
@@ -70,6 +70,7 @@ enum {
     /* 1.04 Move-style device knobs: CC 96 / 97 (1.06; were 120 / 121, channel-mode numbers) = bank shown (0 based) / bank count;
      * name slots 9 parameter, 10 value text, 11 device, 12 bank, 13..20 the 8 knob names. */
     KK_HOST_BANK_CC = 96, KK_HOST_BANKS_CC = 97, KK_NAME_SLOTS = 21,
+    KK_HOST_NAME_END_CC = 98,  /* 1.08: end of a name in slots 9+, value = its length: kept only if every letter arrived */
     KK_SLOT_PARAM = 9, KK_SLOT_VALUE = 10, KK_SLOT_DEVICE = 11, KK_SLOT_BANK = 12, KK_SLOT_KNOBS = 13,
     /* host -> device (0.89): channel 16 Note On / Off = a note the selected
      * clip is playing now (lights Pad Scale pads, never sounds). */
