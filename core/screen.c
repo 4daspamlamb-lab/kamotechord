@@ -42,11 +42,11 @@ static uint16_t blend565(uint16_t a, uint16_t b, unsigned t /* 0..255 toward b *
 
 #include "kamotkeys/kk_scr_canvas.inc"
 /* ----------------------------------------------------------- UI state */
-enum { W_HEADER, W_INFO, W_BIG, W_SCALE, W_PIANO, W_STATUS, W_BODY, W_BOOT, W_BOOT_TEXT, W_FULL, WIDGETS };
+enum { W_HEADER, W_INFO, W_BIG, W_SCALE, W_PIANO, W_STATUS, W_BODY, W_BOOT, W_BOOT_TEXT, W_FULL, W_PARAM, WIDGETS };
 struct widget { uint8_t x, y, w, h; };
 static struct widget widgets[WIDGETS] = {   /* 0.81: W_SCALE / W_PIANO change in Clip Mode */
     {0, 0, 240, 20}, {0, 20, 240, 28}, {0, 48, 240, 66}, {0, 114, 240, 24},
-    {0, 138, 240, 68}, {0, 206, 240, 34}, {0, 20, 240, 220}, {0, 52, 240, 136}, {0, 196, 240, 30}, {0, 0, 240, 240}};
+    {0, 138, 240, 68}, {0, 206, 240, 34}, {0, 20, 240, 220}, {0, 52, 240, 136}, {0, 196, 240, 30}, {0, 0, 240, 240}, {0, 0, 240, 240}};   /* 1.05: W_PARAM = full screen */
 static uint32_t wanted[WIDGETS], drawn[WIDGETS];
 static unsigned active_mask;                         /* widgets of the current page */
 static int job = -1; static unsigned job_row; static uint32_t job_sig;
@@ -116,7 +116,7 @@ const char *kk_screen_popup(void) { return popup_until && (int32_t)(now_ms - pop
  * from Live) shows the device, bank, the parameter and its value from Live,
  * and the 8 knob names, for 2.5 s. knob 255 = the overview only. */
 #ifndef KK_DEVICE_FM1
-static uint32_t param_until, param_sig; static uint8_t param_knob = 255, param_sig_ok;
+static uint32_t param_until, param_sig; static uint8_t param_knob = 255, param_sig_ok, shown_param;
 static unsigned param_view(void) { return kk.page == KK_PAGE_MAIN && param_until && (int32_t)(now_ms - param_until) < 0; }
 unsigned kk_screen_param_knob(void);
 unsigned kk_screen_param_knob(void) { return param_view() ? param_knob : 254U; }   /* tests: 254 = no view */
@@ -130,17 +130,12 @@ static void draw_widget(unsigned id)
     switch (id) {
     case W_HEADER: draw_header(); break;
     case W_INFO: draw_info(); break;
-#ifndef KK_DEVICE_FM1
-    case W_BIG: if (param_view()) draw_param_big(); else draw_big(); break;
-#else
     case W_BIG: draw_big(); break;
+#ifndef KK_DEVICE_FM1
+    case W_PARAM: draw_param_full(); break;
 #endif
     case W_SCALE: draw_scale(); break;
-#ifndef KK_DEVICE_FM1
-    case W_PIANO: if (param_view()) { draw_param_knobs(); break; }
-#else
     case W_PIANO:
-#endif
         if (kk.mode >= KK_MODE_PAD_SCALE && !kk_pad_scale_on_keys() && !keys_on_screen()) draw_pads(); else draw_piano(); break;   /* incl. Clip */
     case W_STATUS: draw_status(); break;
     case W_BOOT: draw_boot(); break;
@@ -180,15 +175,15 @@ static void signatures(void)
     { unsigned ca, cb, ck = kk_midi_copy(&ca, &cb); h = mixsig(mixsig(mixsig(h, ck), ca), cb | (unsigned)kk.clip_play << 8 | (unsigned)kk.clip_pads << 9); }
     h = mixsig(h, kk_midi_host_tracks() | kk_midi_arrange() << 8);
     if (kk.mode == KK_MODE_CLIP) h = mixsig(strsig(h, kk_midi_track_name(8)), kk_midi_selected_track() | (uint32_t)kk_midi_host_highlight() << 8);
+    wanted[W_BIG] = h;
 #ifndef KK_DEVICE_FM1
-    if (param_view()) {                                /* 1.04 */
+    {   /* 1.05: the full-screen parameter view */
         unsigned count, bank = kk_midi_bank(&count), index, value = kk_midi_macro(&index);
-        h = mixsig(base, 0xA11U + param_knob);
-        for (unsigned s = KK_SLOT_PARAM; s <= KK_SLOT_BANK; ++s) h = strsig(h, kk_midi_track_name(s));
-        h = mixsig(mixsig(h, value | index << 8), bank | count << 8);
+        uint32_t p = mixsig(base, 0xA11U + param_knob);
+        for (unsigned s = KK_SLOT_PARAM; s < KK_SLOT_KNOBS + 8U; ++s) p = strsig(p, kk_midi_track_name(s));
+        wanted[W_PARAM] = mixsig(mixsig(p, value | index << 8), bank | count << 8);
     }
 #endif
-    wanted[W_BIG] = h;
     wanted[W_SCALE] = mixsig(mixsig(base, kk.scale.scale), kk.scale.root);
     h = mixsig(base, kk.mode); h = mixsig(h, (uint32_t)view_x16 / 16); h = mixsig(h, (uint32_t)chord_root_shown);
     h = mixsig(h, kk.scale.scale * 16U + kk.scale.root); h = mixsig(h, (uint32_t)kk_active_octave() + 16U * keys_on_screen());
@@ -203,14 +198,6 @@ static void signatures(void)
         for (unsigned p = 0; p < KK_PADS; ++p) h = mixsig(h, kk_midi_step_code(p) | (unsigned)kk_pad_lit(p) << 8);
         for (unsigned c = KK_STEP_PAGE_CC; c <= KK_STEP_INFO_LAST; ++c) h = mixsig(h, kk_midi_step_info(c));
     }
-#ifndef KK_DEVICE_FM1
-    if (param_view()) {                                /* 1.04: the 8 knob names */
-        unsigned index, value = kk_midi_macro(&index);
-        h = mixsig(base, 0xB22U + param_knob);
-        for (unsigned s = KK_SLOT_KNOBS; s < KK_SLOT_KNOBS + 8U; ++s) h = strsig(h, kk_midi_track_name(s));
-        h = mixsig(h, value | index << 8);
-    }
-#endif
     wanted[W_PIANO] = h;
     h = mixsig(base, kk.arp_on); h = mixsig(h, kk.arp.division | kk.arp.direction << 4 | kk.arp.mode << 8 | (uint32_t)kk.arp.strum << 12);
     h = mixsig(h, kk.arp.gate); h = mixsig(h, kk.sustain_on * 16U + kk.rec_length * 256U);
@@ -248,6 +235,15 @@ static void signatures(void)
 static void set_page_widgets(void)
 {
     unsigned main = kk.page == KK_PAGE_MAIN;
+#ifndef KK_DEVICE_FM1
+    shown_param = param_view();
+    if (!booting && shown_param) {                     /* 1.05: the parameter, full screen */
+        active_mask = 1U << W_PARAM;
+        for (unsigned i = 0; i < WIDGETS; ++i) drawn[i] = ~wanted[i];
+        job = -1;
+        return;
+    }
+#endif
     active_mask = booting ? (1U << W_BOOT) | (1U << W_BOOT_TEXT)
         : main ? (1U << W_HEADER) | (1U << W_INFO) | (1U << W_BIG) | (1U << W_SCALE) | (1U << W_PIANO) | (1U << W_STATUS)
         : kk.page == KK_PAGE_DIAG ? 1U << W_FULL : (1U << W_HEADER) | (1U << W_BODY);
@@ -383,6 +379,9 @@ void groove_screen_control(void)
         widgets[W_PIANO].y = shown_layout ? 128 : 138; widgets[W_PIANO].h = shown_layout ? 78 : 68;
         shown_page = 255;                                /* full redraw with the new geometry */
     }
+#ifndef KK_DEVICE_FM1
+    if (!booting && param_view() != shown_param) shown_page = 255;   /* 1.05: in / out of the full-screen view */
+#endif
     if (!booting && (kk.page != shown_page || kk.screen_dim != shown_dim)) {
         if (kk.page != shown_page && kk.page == KK_PAGE_BT) { ble_view = ble_action = ble_forget = 0; ble_result = 0; }
         shown_page = kk.page; shown_dim = kk.screen_dim;

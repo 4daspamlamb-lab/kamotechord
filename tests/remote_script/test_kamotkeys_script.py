@@ -308,6 +308,26 @@ class T(unittest.TestCase):
         deliver((0xBE, 65, 63)); self.assertIs(sel[-1], synth)
         self.s.sent.clear(); deliver((0xBE, 55, 65)); self.assertAlmostEqual(synth.parameters[9].value, 3 / 128.0)   # bank 2 remembered per device
 
+    def test_unmapped_rack_shows_the_instrument(self):
+        """1.05: a rack without mapped macros: the knobs control the instrument inside."""
+        t = self.song._tracks[1]; self.song.view.selected_track = self.song.visible_tracks[1]
+        synth = Device('Drift', [Param('P%d' % i, 0.0) for i in range(1, 11)], name='Drift'); synth.type = 1
+        rack = Device('InstrumentGroupDevice', [Param('Macro %d' % i, 0.0) for i in range(1, 9)], chains=[Chain([synth])], name='Pad Rack')
+        rack.macros_mapped = [False] * 8
+        t.devices = [rack]
+        deliver((0xBE, 55 + 7, 65)); self.assertAlmostEqual(synth.parameters[8].value, 1 / 128.0)   # E8 = P8 of Drift
+        rack.macros_mapped[0] = True
+        deliver((0xBE, 55, 65)); self.assertAlmostEqual(rack.parameters[1].value, 1 / 128.0)      # mapped: the macros
+
+    def test_no_empty_knobs(self):
+        """1.05: a bank with gaps is filled from the device's other parameters."""
+        import sys
+        mod = sys.modules['KamoteKeys.KamoteKeys']
+        d = Device('X', [Param('P%d' % i, 0.0) for i in range(1, 12)])
+        banks = mod.KamoteKeys._banks(d)
+        self.assertTrue(all(p is not None for p in banks[1][1][:3]))       # P9-P11 ...
+        self.assertTrue(all(p is not None for p in banks[0][1]))
+
     def test_fixed_length_duplicate_double(self):
         press = lambda cc: (deliver((0xBE, cc, 127)), deliver((0xBE, cc, 0)))
         t = self.song._tracks[1]; v = self.song.view

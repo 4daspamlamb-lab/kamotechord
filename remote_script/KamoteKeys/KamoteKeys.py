@@ -801,13 +801,30 @@ class KamoteKeys(ControlSurface):
         except Exception:
             selected = None
         if selected is not None:
-            return selected
+            return self._focus(selected)
         devices = list(getattr(track, 'devices', []) or [])
         for test in (lambda d: getattr(d, 'can_have_chains', False), lambda d: getattr(d, 'type', None) == 1, lambda d: True):
             found = next((d for d in devices if test(d)), None)
             if found is not None:
-                return found
+                return self._focus(found)
         return None
+
+    @staticmethod
+    def _focus(device, depth=0):
+        """1.05: a rack whose macros are not mapped (most browser presets) is
+        looked through: the knobs get the instrument inside it, so all 8
+        control real sounds. A Drum Rack keeps its macros."""
+        if depth > 3 or not getattr(device, 'can_have_chains', False) or getattr(device, 'can_have_drum_pads', False):
+            return device
+        mapped = getattr(device, 'macros_mapped', None)
+        if mapped is None or any(bool(m) for m in list(mapped)):
+            return device
+        for chain in list(getattr(device, 'chains', []) or []):
+            inner = list(getattr(chain, 'devices', []) or [])
+            pick = next((d for d in inner if getattr(d, 'type', None) == 1), inner[0] if inner else None)
+            if pick is not None:
+                return KamoteKeys._focus(pick, depth + 1)
+        return device
 
     @staticmethod
     def _banks(device):
@@ -836,7 +853,17 @@ class KamoteKeys(ControlSurface):
             banks = []
         if not banks:
             banks = [('Bank %d' % (i // 8 + 1), (params[i:i + 8] + [None] * 8)[:8]) for i in range(0, len(params), 8)]
-        return banks or [('Bank 1', [None] * 8)]
+        # 1.05: no empty knob: a gap in a bank gets the next parameter no bank uses.
+        used = set(id(p) for _, bank in banks for p in bank if p is not None)
+        spare = [p for p in params if id(p) not in used]
+        filled = []
+        for name, bank in banks:
+            bank = list(bank)
+            for k in range(8):
+                if bank[k] is None and spare:
+                    bank[k] = spare.pop(0)
+            filled.append((name, bank))
+        return filled or [('Bank 1', [None] * 8)]
 
     def _key(self, device):
         return getattr(device, '_live_ptr', id(device)) if device is not None else None
