@@ -66,6 +66,11 @@ CC_MACRO = tuple(range(55, 63))          # 0.93: E1-E8 = macros 1-8 of the selec
 CC_CLIP_PADS = 63                        # 0.93: Clip Mode pad mode 0 normal, 1 play, 2 stop, 3 mute
 SCENE_PADS = 4                           # 0.99: CC 63 = 4: Scene Mode (pads 1-8 = scenes)
 MACRO_CC, MACRO_VALUE_CC = 118, 119      # 0.93: reply: macro index, value 0..126 (127 = no device)
+PARAM_BANK_CC, PARAM_DEVICE_CC = 64, 65  # 1.04: ch 15, relative: SHIFT + < / > = parameter bank, SHIFT + OCT -/+ = device
+BANK_INDEX_CC, BANK_COUNT_CC = 120, 121  # 1.04: ch 16 to the keyboard: bank shown (0 based) / number of banks
+# 1.04 name slots (ch 16 CC 111 + 112): 9 parameter turned, 10 its value text,
+# 11 device name, 12 bank name, 13..20 the 8 knobs' parameter names.
+SLOT_PARAM, SLOT_VALUE, SLOT_DEVICE, SLOT_BANK, SLOT_KNOBS = 9, 10, 11, 12, 13
 STEP_EDIT_CC = 20                        # 0.91: ch 14 CC 20 / 21 / 22 = held steps' velocity / length / repeats
 STEP_AUTO_CC, STEP_AUTO_STATE_CC = 30, 38   # 0.93: ch 14 CC 30-37 = held steps' macro automation; CC 38 = AUTO on / off
 CC_FX = (40, 41, 42, 43)                 # 0.82: K4-K7 relative: filter, delay, reverb, reverb decay
@@ -87,7 +92,7 @@ TRANSPORT_CCS = (CC_START, CC_STOP, CC_CAPTURE, CC_UNDO, CC_RECORD, CC_REDO, CC_
                  CC_SCENE_DOWN, CC_SCENE_UP, CC_SCENE_LAUNCH, CC_TRACKS_LEFT, CC_TRACKS_RIGHT,
                  CC_CLIP_UP, CC_CLIP_DOWN, CC_MASTER, CC_FINISH, CC_TEMPO, CC_TRACK_VOLUME, CC_TRACK_MACRO,
                  CC_SOLO, CC_CLIP_PLAY, CC_CLIP_DELETE, CC_MUTE, CC_ARM, CC_QUANTIZE, CC_ARM_ADD,
-                 CC_CLIP_DUPLICATE, CC_LOOP_DOUBLE, CC_REC_LENGTH, CC_CLIP_PADS) + CC_FX + CC_MACRO
+                 CC_CLIP_DUPLICATE, CC_LOOP_DOUBLE, CC_REC_LENGTH, CC_CLIP_PADS, PARAM_BANK_CC, PARAM_DEVICE_CC) + CC_FX + CC_MACRO
 KNOB_CCS = (CC_MASTER, CC_TEMPO, CC_TRACK_VOLUME, CC_TRACK_MACRO) + CC_FX + CC_MACRO   # 1.00: one undo step per turn
 
 EMPTY, STOPPED, PLAYING, QUEUED, RECORDING, QUEUED_RECORD, EMPTY_ARMED = range(7)
@@ -162,6 +167,8 @@ class KamoteKeys(ControlSurface):
         self._clip_copy = None           # (track index, scene index) of the copied clip
         self._rec_finishing = False      # 0.99: Session Record pressed again: waiting for the bar line
         self._undo_depth = 0             # 1.00: undo grouping (see _undo_group)
+        self._bank_of = {}               # 1.04: device -> parameter bank shown on the knobs
+        self._page_sent = None           # 1.04: last device / bank / knob names sent to the screen
         self._knob_undo_at = None        # time of the last knob step while a knob undo step is open
         self._rec_quant = None           # launch quantization to put back afterwards
         self._board_sent = None
@@ -449,6 +456,10 @@ class KamoteKeys(ControlSurface):
             self._fx(CC_FX.index(cc), value - 64)
         elif cc in CC_MACRO:
             self._macro(CC_MACRO.index(cc), value - 64)
+        elif cc == PARAM_BANK_CC:
+            self._move_bank(value - 64)
+        elif cc == PARAM_DEVICE_CC:
+            self._move_device(value - 64)
         elif cc == CC_CLIP_PADS:
             changed = (value == SCENE_PADS) != (self._clip_pads == SCENE_PADS)
             self._clip_pads = value              # 0.93: what a clip pad press does; 0.99: 4 = Scene Mode
@@ -779,18 +790,135 @@ class KamoteKeys(ControlSurface):
         self._send_midi((0xB0 | CLIP_CHANNEL, FX_CC + which, value))
 
     # -------------------------------------------- macro page (0.93)
-    def _macro_param(self, index):
-        """Macro index+1 of the selected track's first rack, else the
-        index+1-th control of its first device (parameter 0 is Device On)."""
+    # ------------------------------------- 1.04: Move-style device knobs
+    def _device(self):
+        """The device the knobs control: Live's selected device on the selected
+        track (Move: the focused instrument), else its first rack, else its
+        first instrument, else its first device."""
         track = self.song().view.selected_track
+        try:
+            selected = track.view.selected_device
+        except Exception:
+            selected = None
+        if selected is not None:
+            return selected
         devices = list(getattr(track, 'devices', []) or [])
-        device = next((d for d in devices if getattr(d, 'can_have_chains', False)), None)
-        if device is None and devices:
-            device = devices[0]
+        for test in (lambda d: getattr(d, 'can_have_chains', False), lambda d: getattr(d, 'type', None) == 1, lambda d: True):
+            found = next((d for d in devices if test(d)), None)
+            if found is not None:
+                return found
+        return None
+
+    @staticmethod
+    def _banks(device):
+        """[(bank name, 8 parameters or None)] like Move / Push: a rack's macros,
+        else Live's own banks for its devices (best-of first), else the
+        parameters in eights."""
         if device is None:
+            return []
+        params = list(device.parameters)[1:]          # [0] is Device On
+        if getattr(device, 'can_have_chains', False):
+            count = int(getattr(device, 'visible_macro_count', 8) or 8)
+            macros = params[:max(8, min(16, count))]
+            return [('Macros' if i == 0 else 'Macros %d-%d' % (i + 1, i + 8), (macros[i:i + 8] + [None] * 8)[:8])
+                    for i in range(0, len(macros), 8)] or [('Macros', [None] * 8)]
+        banks = []
+        try:
+            from _Generic.Devices import parameter_banks, parameter_bank_names, best_of_parameter_bank
+            best = [p for p in best_of_parameter_bank(device)]
+            if any(p is not None for p in best):
+                banks.append(('Best of', (best + [None] * 8)[:8]))
+            for name, bank in zip(parameter_bank_names(device), parameter_banks(device)):
+                bank = list(bank)
+                if any(p is not None for p in bank):
+                    banks.append((str(name), (bank + [None] * 8)[:8]))
+        except Exception:
+            banks = []
+        if not banks:
+            banks = [('Bank %d' % (i // 8 + 1), (params[i:i + 8] + [None] * 8)[:8]) for i in range(0, len(params), 8)]
+        return banks or [('Bank 1', [None] * 8)]
+
+    def _key(self, device):
+        return getattr(device, '_live_ptr', id(device)) if device is not None else None
+
+    def _bank(self, device=None):
+        device = self._device() if device is None else device
+        banks = self._banks(device)
+        index = min(self._bank_of.get(self._key(device), 0), max(0, len(banks) - 1))
+        return device, banks, index
+
+    def _macro_param(self, index):
+        """Knob index+1 (0..7) on the selected device's shown bank."""
+        device, banks, b = self._bank()
+        if not banks:
             return None
-        params = list(device.parameters)
-        return params[index + 1] if index + 1 < len(params) else None
+        return banks[b][1][index] if index < 8 else None
+
+    def _move_bank(self, delta):
+        device, banks, b = self._bank()
+        if device is None or not delta:
+            return
+        b = max(0, min(len(banks) - 1, b + (1 if delta > 0 else -1)))
+        self._bank_of[self._key(device)] = b
+        self._send_param_page(force=True)
+        self._status('KamoteKeys: %s - %s (%d/%d)' % (device.name, banks[b][0], b + 1, len(banks)))
+
+    def _move_device(self, delta):
+        """SHIFT + OCT -/+: the previous / next device on the selected track."""
+        song = self.song()
+        track = song.view.selected_track
+        devices = list(getattr(track, 'devices', []) or [])
+        if not devices or not delta:
+            return
+        current = self._device()
+        i = next((k for k, d in enumerate(devices) if self._same(d, current)), 0)
+        i = max(0, min(len(devices) - 1, i + (1 if delta > 0 else -1)))
+        try:
+            song.view.select_device(devices[i])
+        except Exception as error:
+            self.log_message('KamoteKeys: select device: %s' % error)
+        self._send_param_page(force=True)
+        self._status('KamoteKeys: device %s' % devices[i].name)
+
+    def _send_name(self, slot, text):
+        text = self._ascii(text)
+        if self._names_sent.get(slot) == text and slot >= SLOT_DEVICE:
+            return
+        self._names_sent[slot] = text
+        self._send_midi((0xB0 | CLIP_CHANNEL, NAME_CC, slot))
+        for c in text:
+            self._send_midi((0xB0 | CLIP_CHANNEL, CHAR_CC, ord(c)))
+
+    @staticmethod
+    def _value_text(param):
+        try:
+            return param.str_for_value(param.value)
+        except Exception:
+            try:
+                return str(param)
+            except Exception:
+                return ''
+
+    def _send_param_page(self, force=False):
+        """Device name, bank and the 8 knob names for the screen (only on change)."""
+        try:
+            device, banks, b = self._bank()
+        except Exception:
+            return
+        names = [getattr(p, 'name', '') if p is not None else '' for p in (banks[b][1] if banks else [None] * 8)]
+        page = (self._key(device), b, len(banks), tuple(names), getattr(device, 'name', ''))
+        if not force and page == self._page_sent:
+            return
+        self._page_sent = page
+        if force:
+            for slot in range(SLOT_DEVICE, SLOT_KNOBS + 8):
+                self._names_sent.pop(slot, None)
+        self._send_name(SLOT_DEVICE, getattr(device, 'name', '') if device is not None else 'NO DEVICE')
+        self._send_name(SLOT_BANK, banks[b][0] if banks else '')
+        for i, name in enumerate(names):
+            self._send_name(SLOT_KNOBS + i, name)
+        self._send_midi((0xB0 | CLIP_CHANNEL, BANK_INDEX_CC, min(b, 127)))
+        self._send_midi((0xB0 | CLIP_CHANNEL, BANK_COUNT_CC, min(len(banks), 127)))
 
     def _macro(self, index, steps):
         param = None
@@ -800,14 +928,14 @@ class KamoteKeys(ControlSurface):
                 if getattr(param, 'is_quantized', False):
                     param.value = max(param.min, min(param.max, param.value + (1 if steps > 0 else -1)))
                 else:
-                    self._nudge(param, steps, 0.01)
+                    self._nudge(param, steps, 1.0 / 128)    # 1.04: finer, like Move (a detent = 1/128 of the range)
         except Exception as error:
             self.log_message('KamoteKeys: macro %d: %s' % (index + 1, error))
             param = None
-        name = self._ascii(getattr(param, 'name', '')) if param is not None else ''
-        self._send_midi((0xB0 | CLIP_CHANNEL, NAME_CC, 9))
-        for c in name:
-            self._send_midi((0xB0 | CLIP_CHANNEL, CHAR_CC, ord(c)))
+        self._send_param_page()
+        self._names_sent.pop(SLOT_PARAM, None); self._names_sent.pop(SLOT_VALUE, None)
+        self._send_name(SLOT_PARAM, getattr(param, 'name', '') if param is not None else '')
+        self._send_name(SLOT_VALUE, self._value_text(param) if param is not None else '')
         self._send_midi((0xB0 | CLIP_CHANNEL, MACRO_CC, index))
         if param is None:
             value = FX_NONE
@@ -1410,6 +1538,7 @@ class KamoteKeys(ControlSurface):
         self._send_tempo(force=True)
         self._send_highlight(force=True)
         self._send_names(force=True)
+        self._send_param_page(force=True)  # 1.04: the device knobs' page (the keyboard shows it only when it changes)
         self._clip_notes_sent = set()     # the keyboard may have restarted: re-send what sounds
         for pad in range(TRACKS * SCENES):
             self._send_state(pad, force=True)
@@ -1434,6 +1563,8 @@ class KamoteKeys(ControlSurface):
         self._ticks_total += 1
         self._send_clip_notes()
         self._knob_undo_close(idle=0.6)          # 1.00: a knob stopped turning: its undo step ends
+        if self._ticks % 3 == 0:
+            self._send_param_page()                # 1.04: device picked in Live: the screen follows
         self._poll_recording()
         if self._step.active and time.time() - self._step_seen > STEP_TIMEOUT:
             self.log_message('KamoteKeys: no Step Mode heartbeat, leaving Step Mode')

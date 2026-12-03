@@ -389,3 +389,55 @@ static void draw_status(void)
         text_right(234, w->y + 22, buf, 1, RED);
     } else if (!kk_midi_local()) text_right(234, w->y + 22, "SYNTH OFF", 1, DIM);
 }
+
+#ifndef KK_DEVICE_FM1
+/* ------------------------------------------- 1.04 Move-style parameters */
+static void draw_param_big(void)
+{
+    const struct widget *w = &widgets[W_BIG];
+    fill(0, w->y, 240, w->h, BG);
+    char buf[40], *p;
+    unsigned count, bank = kk_midi_bank(&count), index, value = kk_midi_macro(&index);
+    const char *device = kk_midi_track_name(KK_SLOT_DEVICE);
+    /* top line: device (cyan) and bank (n/m) */
+    int x = text(8, w->y + 3, device[0] ? device : "NO DEVICE", 1, CYAN);
+    p = append(buf, kk_midi_track_name(KK_SLOT_BANK));
+    if (count > 1) { p = append(p, " "); p = decimal(p, (int)bank + 1); p = append(p, "/"); decimal(p, (int)count); }
+    text_right(232, w->y + 3, buf, 1, DIM);
+    (void)x;
+    if (param_knob > 7) {                              /* overview: the device, big */
+        const char *name = device[0] ? device : "NO DEVICE";
+        unsigned size = text_width(name, 3) <= 228 ? 3 : 2;
+        text_center(120, w->y + 24, name, size, TEXT);
+        text_center(120, w->y + 52, "TURN A KNOB  ·  SHIFT+< > BANK", 1, FAINT);
+        return;
+    }
+    const char *name = kk_midi_track_name(KK_SLOT_PARAM), *val = kk_midi_track_name(KK_SLOT_VALUE);
+    if (!name[0]) { p = append(buf, "E"); decimal(p, (int)param_knob + 1); name = buf; }
+    text_center(120, w->y + 15, name, text_width(name, 2) <= 228 ? 2 : 1, TEXT);
+    if (value == KK_FX_NONE) val = "--";
+    else if (!val[0]) val = "...";
+    text_center(120, w->y + 33, val, text_width(val, 3) <= 228 ? 3 : 2, GREEN);
+    /* value bar (Live's position of the parameter) */
+    fill(12, w->y + 58, 216, 5, PANEL);
+    if (value <= 126U) fill(12, w->y + 58, (int)(216U * value / 126U), 5, CYAN);
+}
+static void draw_param_knobs(void)
+{
+    const struct widget *w = &widgets[W_PIANO];
+    fill(0, w->y, 240, w->h, BG);
+    unsigned index, value = kk_midi_macro(&index);
+    int ch = ((int)w->h - 6) / 2;
+    for (unsigned k = 0; k < 8; ++k) {
+        int cx = 2 + (int)(k % 4) * 59, cy = w->y + 2 + (int)(k / 4) * (ch + 2);
+        unsigned on = k == param_knob;
+        pill(cx, cy, 57, ch, on ? blend565(PANEL, CYAN, 90) : PANEL);
+        char label[4] = {'E', (char)('1' + k), 0, 0};
+        text(cx + 4, cy + 3, label, 1, on ? CYAN : DIM);
+        char nm[10]; const char *full = kk_midi_track_name(KK_SLOT_KNOBS + k);
+        unsigned n = 0; while (n < 9 && full[n]) { nm[n] = full[n]; ++n; } nm[n] = 0;
+        text(cx + 4, cy + 14, nm[0] ? nm : "-", 1, on ? TEXT : (nm[0] ? TEXT : FAINT));
+        if (on && value <= 126U) { fill(cx + 4, cy + ch - 6, 49, 3, BG); fill(cx + 4, cy + ch - 6, (int)(49U * value / 126U), 3, CYAN); }
+    }
+}
+#endif

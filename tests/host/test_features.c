@@ -518,3 +518,52 @@ void test_chord_keys(void)
       CHECK(kamotkeys_settings_apply(saved) == 0 && kk.chord_keys == 1 && kk.chord_voicing == 2, "saved"); }
     kk.chord_keys = 0; kk.chord_voicing = 0; kk.octave = -2;
 }
+
+/* 1.04: Move-style device knobs: the parameter view, SHIFT + < / > = bank,
+ * SHIFT + OCT = device, a new device from Live shows the overview. */
+static void host_name(unsigned slot, const char *text)
+{
+    host_in(0xBF, KK_HOST_NAME_CC, (uint8_t)slot);
+    while (*text) host_in(0xBF, KK_HOST_CHAR_CC, (uint8_t)*text++);
+}
+void test_device_knobs(void)
+{
+    extern unsigned kk_screen_param_knob(void);
+    extern const char *kk_screen_popup(void);
+    boot(); settle();
+    host_in(0xBF, KK_CLIP_HELLO_CC, 1);
+    static const char *const knobs[8] = {"Osc 1 Pos", "Osc 1 Gain", "Filter Freq", "Res", "Attack", "Decay", "Sustain", "Release"};
+    host_name(KK_SLOT_DEVICE, "Wavetable"); host_name(KK_SLOT_BANK, "Best of");
+    for (unsigned k = 0; k < 8; ++k) host_name(KK_SLOT_KNOBS + k, knobs[k]);
+    host_in(0xBF, KK_HOST_BANK_CC, 0); host_in(0xBF, KK_HOST_BANKS_CC, 5);
+    frames(2, 20);
+    host_name(KK_SLOT_DEVICE, "Operator"); frames(2, 20);
+    CHECK(kk_screen_param_knob() == 255, "a new device from Live: the overview (%u)", kk_screen_param_knob());
+    frames(20, 20); shot("param_overview");
+    frames(150, 20); CHECK(kk_screen_param_knob() == 254, "gone after 2.5 s");
+    host_name(KK_SLOT_DEVICE, "Wavetable"); frames(150, 20);
+    /* turning E3: the view at once, Live's answer fills it */
+    host_clear(); kk.encoder[2] = 2; frames(2, 20);
+    CHECK(out_count(USB, CC15, KK_CC_MACRO + 2) == 1 && kk_screen_param_knob() == 2, "E3 -> CC 57 and the view");
+    host_name(KK_SLOT_PARAM, "Filter Freq"); host_name(KK_SLOT_VALUE, "1.20 kHz");
+    host_in(0xBF, KK_HOST_MACRO_CC, 2); host_in(0xBF, KK_HOST_MACRO_VALUE_CC, 80);
+    frames(10, 20); shot("param_view");
+    CHECK(kk_screen_param_knob() == 2 && !kk_screen_popup()[0], "the view, no old pop-up");
+    frames(150, 20);
+    /* SHIFT + < / > = bank; SHIFT + OCT = device; no undo / redo / octave */
+    int oct = kk.octave;
+    host_clear(); key(36, 100);
+    tap(KK_BTN_RIGHT); tap(KK_BTN_LEFT); tap(KK_BTN_OCT_UP); tap(KK_BTN_OCT_DOWN);
+    key(36, 0);
+    CHECK(out_count(USB, CC15, KK_CC_PARAM_BANK) == 2 && last_out(USB, CC15, 0) != 0, "SHIFT + > / < -> CC 64");
+    CHECK(out_count(USB, CC15, KK_CC_PARAM_DEVICE) == 2, "SHIFT + OCT +/- -> CC 65");
+    CHECK(out_count(USB, CC15, KK_CC_UNDO) == 0 && out_count(USB, CC15, KK_CC_REDO) == 0 && kk.octave == oct, "no undo, redo or octave change");
+    { unsigned v1 = 0, v2 = 0;
+      for (unsigned i = 0; i < host_out_n; ++i) if (host_out[i].b[0] == CC15 && host_out[i].b[1] == KK_CC_PARAM_BANK) { if (!v1) v1 = host_out[i].b[2]; else v2 = host_out[i].b[2]; }
+      CHECK(v1 == 65 && v2 == 63, "> = +1, < = -1 (%u %u)", v1, v2); }
+    /* the ARP page keeps its own knobs */
+    btn(KK_BTN_ARP, 1); host_ms += 700; frames(2, 20);
+    host_clear(); kk.encoder[2] = 1; frames(2, 20);
+    CHECK(out_count(USB, CC15, KK_CC_MACRO + 2) == 0 && kk_screen_param_knob() == 254, "ARP page: no device knobs");
+    btn(KK_BTN_ARP, 0); tap(KK_BTN_ARP); frames(5, 20);
+}

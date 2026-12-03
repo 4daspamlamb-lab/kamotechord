@@ -70,14 +70,8 @@ static uint8_t fx_wait; static uint32_t fx_wait_rev, fx_wait_until;
 static uint8_t macro_wait; static uint32_t macro_wait_rev, macro_wait_until;
 static void macro_reply(void)
 {
-    char v[24], *p;
-    unsigned index, value = kk_midi_macro(&index);
     if (macro_wait && kk_midi_macro_revision() != macro_wait_rev) {
-        macro_wait = 0;
-        const char *name = kk_midi_track_name(9);
-        char label[16]; p = append(label, "MACRO "); decimal(p, (int)index + 1);
-        if (value == KK_FX_NONE) popup_value(label, "NO DEVICE");
-        else { p = decimal(v, (int)(value * 100U / 126U)); append(p, "%"); popup_value(name[0] ? name : label, v); }
+        macro_wait = 0;                                  /* 1.04: the parameter view shows Live's answer */
     } else if (macro_wait && (int32_t)(now_ms - macro_wait_until) > 0) { popup_value("MACRO", "NO ANSWER"); macro_wait = 0; }
 }
 static void smk_knobs(void)
@@ -123,7 +117,7 @@ static void smk_knobs(void)
         for (unsigned i = 0; i < 8; ++i) if ((d = take(i))) {
             if (!kk_midi_host_protocol()) { popup_value("MACROS", "NEED LIVE"); continue; }
             kk_midi_cc(KK_CH_ABLETON, KK_CC_MACRO + i, (unsigned)clampi(64 + d, 0, 127));
-            { char label[16]; p = append(label, "MACRO "); decimal(p, (int)i + 1); popup_value(label, d > 0 ? "UP" : "DOWN"); }   /* 0.99: at once */
+            param_show(i);                                   /* 1.04: the Move-style parameter view, at once */
             macro_wait = (uint8_t)(i + 1); macro_wait_rev = kk_midi_macro_revision(); macro_wait_until = now_ms + 1000U;
         }
     }

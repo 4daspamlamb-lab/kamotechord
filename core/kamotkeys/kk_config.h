@@ -12,7 +12,7 @@
 #define KK_CONFIG_H
 
 #define KAMOTKEYS_NAME "KamoteKeys"
-#define KAMOTKEYS_VERSION "1.03" KK_DEVICE_SUFFIX
+#define KAMOTKEYS_VERSION "1.04" KK_DEVICE_SUFFIX
 #define KAMOTKEYS_TITLE KAMOTKEYS_NAME " " KAMOTKEYS_VERSION
 
 /* MIDI channels, zero based (channel 1 = 0). */
@@ -67,6 +67,10 @@ enum {
      * = its value 0..126 (127 = no device); its name arrives first as track
      * name slot 9 (CC 111 / 112). */
     KK_HOST_MACRO_CC = 118, KK_HOST_MACRO_VALUE_CC = 119,
+    /* 1.04 Move-style device knobs: CC 120 / 121 = bank shown (0 based) / bank count;
+     * name slots 9 parameter, 10 value text, 11 device, 12 bank, 13..20 the 8 knob names. */
+    KK_HOST_BANK_CC = 120, KK_HOST_BANKS_CC = 121, KK_NAME_SLOTS = 21,
+    KK_SLOT_PARAM = 9, KK_SLOT_VALUE = 10, KK_SLOT_DEVICE = 11, KK_SLOT_BANK = 12, KK_SLOT_KNOBS = 13,
     /* host -> device (0.89): channel 16 Note On / Off = a note the selected
      * clip is playing now (lights Pad Scale pads, never sounds). */
     KK_TRACK_NAME_LEN = 12
@@ -156,7 +160,9 @@ enum {
     KK_CC_REC_LENGTH = 54,
     KK_CC_MACRO = 55,         /* 0.93: E1-E8 = macros 1-8 of the selected track, CC 55-62 relative (64 + steps) */
     KK_CC_CLIP_PADS = 63,     /* 0.93: Clip Mode pad mode 0 normal (play / stop), 1 play, 2 stop, 3 mute; 0.99: 4 = scenes */
-    KK_CLIP_PADS_SCENES = 4,  /* 0.99: Scene Mode: pads 1-8 launch scenes (the script sends scene states + names) */    /* 0.91: fixed record length in bars (0 = off), sent before KNOB BANK */       /* 0.90: PATCH + top G: arm without disarming the others */
+    KK_CLIP_PADS_SCENES = 4,  /* 0.99: Scene Mode: pads 1-8 launch scenes (the script sends scene states + names) */
+    KK_CC_PARAM_BANK = 64,    /* 1.04: SHIFT + < / >: parameter bank, relative (63 / 65) */
+    KK_CC_PARAM_DEVICE = 65,  /* 1.04: SHIFT + OCT - / +: device on the selected track, relative */    /* 0.91: fixed record length in bars (0 = off), sent before KNOB BANK */       /* 0.90: PATCH + top G: arm without disarming the others */
     KK_CC_TEMPO = 37,      /* 0.79: K1 with Live connected: change Live's tempo by value - 64 BPM */
     /* Spare pads 5-8, 14-16 (0.43): mappable momentary buttons, CC 102-108
      * (undefined in the MIDI spec), 127 press / 0 release. */

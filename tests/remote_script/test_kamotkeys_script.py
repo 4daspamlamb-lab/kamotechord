@@ -97,6 +97,7 @@ class Slot(object):
 class Param(object):
     def __init__(self, name, value=0.0, lo=0.0, hi=1.0, items=None):
         self.name = name; self.value = value; self.min = lo; self.max = hi; self.value_items = items or []
+    def str_for_value(self, v): return '%.3f' % v
 
 class Device(object):
     def __init__(self, class_name, params, chains=None, name=None):
@@ -268,14 +269,44 @@ class T(unittest.TestCase):
         t = self.song._tracks[1]; self.song.view.selected_track = self.song.visible_tracks[1]
         rack = Device('InstrumentGroupDevice', [Param('Macro %d' % i, 0.5, 0.0, 1.0) for i in range(1, 9)], chains=[])
         t.devices = [Device('Reverb', [Param('Dry/Wet', 0.5)]), rack]
-        self.s.sent.clear(); deliver((0xBE, 55 + 2, 64 + 10))                     # E3 +10
-        self.assertAlmostEqual(rack.parameters[3].value, 0.6)
+        self.s.sent.clear(); deliver((0xBE, 55 + 2, 64 + 10))                     # E3 +10 (1.04: 1/128 per detent)
+        self.assertAlmostEqual(rack.parameters[3].value, 0.5 + 10 / 128.0)
         self.assertIn((0xBF, NAME_CC, 9), self.s.sent); self.assertIn((0xBF, MACRO_CC, 2), self.s.sent)
-        self.assertEqual([m[2] for m in self.s.sent if m[1] == MACRO_VALUE_CC], [76])
+        self.assertEqual([m[2] for m in self.s.sent if m[1] == MACRO_VALUE_CC], [73])
         t.devices = [Device('Operator', [Param('Osc-A Level', 0.0, 0.0, 1.0)])]   # no rack: first device's controls
-        self.s.sent.clear(); deliver((0xBE, 55, 64 + 5)); self.assertAlmostEqual(t.devices[0].parameters[1].value, 0.05)
+        self.s.sent.clear(); deliver((0xBE, 55, 64 + 5)); self.assertAlmostEqual(t.devices[0].parameters[1].value, 5 / 128.0)
         t.devices = []; self.s.sent.clear(); deliver((0xBE, 55, 65))
         self.assertEqual([m[2] for m in self.s.sent if m[1] == MACRO_VALUE_CC], [127])   # no device
+
+    def test_move_style_device_banks(self):
+        """1.04: the knobs follow Live's selected device, in banks of 8 (SHIFT +
+        < / >), SHIFT + OCT changes the device; the screen gets the device, bank,
+        the 8 names and the turned parameter's value text."""
+        from KamoteKeys.KamoteKeys import NAME_CC, CHAR_CC
+        t = self.song._tracks[1]; self.song.view.selected_track = self.song.visible_tracks[1]
+        class TV(object): selected_device = None
+        t.view = TV()
+        synth = Device('Wavetable', [Param('P%d' % i, 0.0) for i in range(1, 21)], name='Wavetable')
+        fx = Device('Reverb', [Param('Dry/Wet', 0.5)], name='Reverb')
+        t.devices = [synth, fx]; t.view.selected_device = synth
+        def texts():
+            out, slot = {}, None
+            for st, cc, v in self.s.sent:
+                if st == 0xBF and cc == NAME_CC: slot = v; out[slot] = ''
+                elif st == 0xBF and cc == CHAR_CC and slot is not None: out[slot] += chr(v)
+            return out
+        self.s.sent.clear(); deliver((0xBE, 55, 65))
+        x = texts(); self.assertEqual((x[11], x[12], x[13], x[20], x[9]), ('Wavetable', 'Bank 1', 'P1', 'P8', 'P1'))
+        self.assertEqual(x[10], '0.008')                                   # Live's value text
+        self.s.sent.clear(); deliver((0xBE, 64, 65)); x = texts()           # SHIFT + >: bank 2
+        self.assertEqual((x[12], x[13]), ('Bank 2', 'P9')); self.assertIn((0xBF, 120, 1), self.s.sent); self.assertIn((0xBF, 121, 3), self.s.sent)
+        deliver((0xBE, 55, 66)); self.assertAlmostEqual(synth.parameters[9].value, 2 / 128.0)   # E1 = P9 now
+        sel = []
+        self.song.view.select_device = lambda d: (sel.append(d), setattr(t.view, 'selected_device', d))
+        self.s.sent.clear(); deliver((0xBE, 65, 65)); x = texts()           # SHIFT + OCT +: next device
+        self.assertIs(sel[-1], fx); self.assertEqual((x[11], x[13]), ('Reverb', 'Dry/Wet'))
+        deliver((0xBE, 65, 63)); self.assertIs(sel[-1], synth)
+        self.s.sent.clear(); deliver((0xBE, 55, 65)); self.assertAlmostEqual(synth.parameters[9].value, 3 / 128.0)   # bank 2 remembered per device
 
     def test_fixed_length_duplicate_double(self):
         press = lambda cc: (deliver((0xBE, cc, 127)), deliver((0xBE, cc, 0)))
@@ -326,6 +357,7 @@ class T(unittest.TestCase):
         clip.playing_position = 2.5; self.s.sent.clear(); self.s.update_display()
         self.assertEqual(sorted(m[1] for m in self.s.sent if m[0] == 0x8F), [60, 64])
         self.assertEqual([m[1] for m in self.s.sent if m[0] == 0x9F], [67])
+        self.s.update_display(); self.s.update_display(); self.s.update_display()   # 1.04: the device page goes out once
         self.s.sent.clear(); self.s.update_display(); self.assertEqual(self.s.sent, [])      # only changes
         clip.is_playing = False; self.s.update_display()
         self.assertIn((0x8F, 67, 0), self.s.sent)                                            # stopped: all off
@@ -569,7 +601,7 @@ class T(unittest.TestCase):
 
     def test_sync_request_resends_everything(self):
         self.s.sent.clear(); deliver((0xBF, 127, 127))
-        self.assertIn((0xBF, HELLO_CC, 1), self.s.sent); self.assertEqual(len(self.s.sent), 26 + 6 * 6 + 2 + 1 + 1)   # hello, scene, tracks, arrange, tempo x2, highlight, 16 states, clipboard x3; 0.81: 8 names + selected (none) + track number
+        self.assertIn((0xBF, HELLO_CC, 1), self.s.sent); self.assertEqual(len(self.s.sent), 26 + 6 * 6 + 2 + 1 + 1 + 21)   # 1.04: + device page (NO DEVICE, bank, 8 names, bank CCs); hello, scene, tracks, arrange, tempo x2, highlight, 16 states, clipboard x3; 0.81: 8 names + selected (none) + track number
 
     def test_only_changes_are_sent(self):
         self.s.sent.clear(); self.s.update_display(); self.assertEqual(self.s.sent, [])

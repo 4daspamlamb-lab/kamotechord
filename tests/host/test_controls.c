@@ -219,7 +219,8 @@ void test_velocity_faders(void)
     unsigned pr = kk.program, g = kk.arp.gate; host_in(0xBF, KK_CLIP_HELLO_CC, 1);
     { extern const char *kk_screen_popup(void);
       kk.encoder[2] = 1; frames(2, 20);
-      CHECK(!strcmp(kk_screen_popup(), "MACRO 3 UP"), "0.99: a macro knob says what it turns at once (%s)", kk_screen_popup()); }
+      extern unsigned kk_screen_param_knob(void);
+      CHECK(kk_screen_param_knob() == 2, "1.04: a knob opens the parameter view for E3 at once (%u)", kk_screen_param_knob()); (void)kk_screen_popup; }
     host_clear(); kk.encoder[0] = 1; kk.encoder[7] = -2; frames(2, 20); groove_midi_poll();
     CHECK(out_count(USB, CC15, KK_CC_MACRO) == 1 && out_count(USB, CC15, KK_CC_MACRO + 7) == 1 && kk.scale.scale == sc && kk.master == kk.master,
           "E1 / E8 -> macro 1 / 8 (CC 55 / 62)");

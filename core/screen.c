@@ -112,6 +112,16 @@ const char *kk_screen_popup(void);
 static unsigned keys_on_screen(void) { return kk.mode == KK_MODE_PAD_SCALE && kk.key_shown; }
 const char *kk_screen_popup(void) { return popup_until && (int32_t)(now_ms - popup_until) < 0 ? popup : ""; }
 
+/* 1.04 Move-style parameter view: turning a knob (or a new device / bank
+ * from Live) shows the device, bank, the parameter and its value from Live,
+ * and the 8 knob names, for 2.5 s. knob 255 = the overview only. */
+#ifndef KK_DEVICE_FM1
+static uint32_t param_until, param_sig; static uint8_t param_knob = 255, param_sig_ok;
+static unsigned param_view(void) { return kk.page == KK_PAGE_MAIN && param_until && (int32_t)(now_ms - param_until) < 0; }
+unsigned kk_screen_param_knob(void);
+unsigned kk_screen_param_knob(void) { return param_view() ? param_knob : 254U; }   /* tests: 254 = no view */
+static void param_show(unsigned knob) { param_knob = (uint8_t)knob; param_until = now_ms + 2500U; if (!param_until) param_until = 1; }
+#endif
 #include "kamotkeys/kk_scr_main.inc"
 #include "kamotkeys/kk_scr_pages.inc"
 /* -------------------------------------------------------- frame/pump */
@@ -120,9 +130,18 @@ static void draw_widget(unsigned id)
     switch (id) {
     case W_HEADER: draw_header(); break;
     case W_INFO: draw_info(); break;
+#ifndef KK_DEVICE_FM1
+    case W_BIG: if (param_view()) draw_param_big(); else draw_big(); break;
+#else
     case W_BIG: draw_big(); break;
+#endif
     case W_SCALE: draw_scale(); break;
-    case W_PIANO: if (kk.mode >= KK_MODE_PAD_SCALE && !kk_pad_scale_on_keys() && !keys_on_screen()) draw_pads(); else draw_piano(); break;   /* incl. Clip */
+#ifndef KK_DEVICE_FM1
+    case W_PIANO: if (param_view()) { draw_param_knobs(); break; }
+#else
+    case W_PIANO:
+#endif
+        if (kk.mode >= KK_MODE_PAD_SCALE && !kk_pad_scale_on_keys() && !keys_on_screen()) draw_pads(); else draw_piano(); break;   /* incl. Clip */
     case W_STATUS: draw_status(); break;
     case W_BOOT: draw_boot(); break;
     case W_BOOT_TEXT: draw_boot_text(); break;
@@ -161,6 +180,14 @@ static void signatures(void)
     { unsigned ca, cb, ck = kk_midi_copy(&ca, &cb); h = mixsig(mixsig(mixsig(h, ck), ca), cb | (unsigned)kk.clip_play << 8 | (unsigned)kk.clip_pads << 9); }
     h = mixsig(h, kk_midi_host_tracks() | kk_midi_arrange() << 8);
     if (kk.mode == KK_MODE_CLIP) h = mixsig(strsig(h, kk_midi_track_name(8)), kk_midi_selected_track() | (uint32_t)kk_midi_host_highlight() << 8);
+#ifndef KK_DEVICE_FM1
+    if (param_view()) {                                /* 1.04 */
+        unsigned count, bank = kk_midi_bank(&count), index, value = kk_midi_macro(&index);
+        h = mixsig(base, 0xA11U + param_knob);
+        for (unsigned s = KK_SLOT_PARAM; s <= KK_SLOT_BANK; ++s) h = strsig(h, kk_midi_track_name(s));
+        h = mixsig(mixsig(h, value | index << 8), bank | count << 8);
+    }
+#endif
     wanted[W_BIG] = h;
     wanted[W_SCALE] = mixsig(mixsig(base, kk.scale.scale), kk.scale.root);
     h = mixsig(base, kk.mode); h = mixsig(h, (uint32_t)view_x16 / 16); h = mixsig(h, (uint32_t)chord_root_shown);
@@ -176,6 +203,14 @@ static void signatures(void)
         for (unsigned p = 0; p < KK_PADS; ++p) h = mixsig(h, kk_midi_step_code(p) | (unsigned)kk_pad_lit(p) << 8);
         for (unsigned c = KK_STEP_PAGE_CC; c <= KK_STEP_INFO_LAST; ++c) h = mixsig(h, kk_midi_step_info(c));
     }
+#ifndef KK_DEVICE_FM1
+    if (param_view()) {                                /* 1.04: the 8 knob names */
+        unsigned index, value = kk_midi_macro(&index);
+        h = mixsig(base, 0xB22U + param_knob);
+        for (unsigned s = KK_SLOT_KNOBS; s < KK_SLOT_KNOBS + 8U; ++s) h = strsig(h, kk_midi_track_name(s));
+        h = mixsig(h, value | index << 8);
+    }
+#endif
     wanted[W_PIANO] = h;
     h = mixsig(base, kk.arp_on); h = mixsig(h, kk.arp.division | kk.arp.direction << 4 | kk.arp.mode << 8 | (uint32_t)kk.arp.strum << 12);
     h = mixsig(h, kk.arp.gate); h = mixsig(h, kk.sustain_on * 16U + kk.rec_length * 256U);
@@ -263,7 +298,11 @@ void groove_screen_init(void)
     kk_fm1_input_reset();
 #endif
     memset(wanted, 0, sizeof wanted); memset(drawn, 0, sizeof drawn);
-    job = -1; popup_until = 0; big_name[0] = 0; big_kind = 0; sounding_n = 0;
+    job = -1; popup_until = 0;
+#ifndef KK_DEVICE_FM1
+    param_until = 0;
+#endif
+    big_name[0] = 0; big_kind = 0; sounding_n = 0;
 #ifdef KK_DEVICE_SMK37
     master = 127;
 #endif
@@ -326,6 +365,17 @@ void groove_screen_control(void)
     }
     if (kk.ripple != ripple_shown) { ripple_shown = kk.ripple; if (!booting) say(kk.ripple ? "RIPPLE LIGHTS ON" : "RIPPLE LIGHTS OFF", 1500); }
     follow_notes();
+#ifndef KK_DEVICE_FM1
+    {   /* 1.04: a new device or bank from Live (picked there, or SHIFT + < / > / OCT): the overview */
+        uint32_t sig = 2166136261U; unsigned count, bank = kk_midi_bank(&count);
+        sig = mixsig(sig, bank | count << 8);
+        for (unsigned s = KK_SLOT_DEVICE; s < KK_SLOT_KNOBS + 8U; ++s) sig = strsig(sig, kk_midi_track_name(s));
+        if (sig != param_sig) {
+            if (param_sig_ok && kk_midi_host_protocol() && kk_midi_track_name(KK_SLOT_DEVICE)[0] && (!param_view() || param_knob > 7)) param_show(255);
+            param_sig = sig; param_sig_ok = 1;
+        }
+    }
+#endif
     if (kk.page == KK_PAGE_PATCH) refresh_patch_name();
     if (!booting && clip_layout() != shown_layout) {
         shown_layout = clip_layout();

@@ -123,6 +123,7 @@ void test_battery_curve(void);
 void test_pad_scale_keys(void);
 void test_key_and_pad_scale(void);
 void test_chord_keys(void);
+void test_device_knobs(void);
 void test_step_mode(void);
 void test_live_tempo(void);
 
