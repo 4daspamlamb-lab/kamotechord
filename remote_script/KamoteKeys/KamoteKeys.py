@@ -72,7 +72,7 @@ BANK_INDEX_CC, BANK_COUNT_CC = 96, 97    # 1.04: ch 16 to the keyboard: bank sho
 # 1.04 name slots (ch 16 CC 111 + 112): 9 parameter turned, 10 its value text,
 # 11 device name, 12 bank name, 13..20 the 8 knobs' parameter names.
 SLOT_PARAM, SLOT_VALUE, SLOT_DEVICE, SLOT_BANK, SLOT_KNOBS = 9, 10, 11, 12, 13
-PARAM_BUDGET = 40      # 1.06: knob-screen messages per display tick (the keyboard buffers 128)
+PARAM_BUDGET = 32      # 1.06/1.07: page messages per display tick (the keyboard buffers 128); the knob's answer goes first
 STEP_EDIT_CC = 20                        # 0.91: ch 14 CC 20 / 21 / 22 = held steps' velocity / length / repeats
 STEP_AUTO_CC, STEP_AUTO_STATE_CC = 30, 38   # 0.93: ch 14 CC 30-37 = held steps' macro automation; CC 38 = AUTO on / off
 CC_FX = (40, 41, 42, 43)                 # 0.82: K4-K7 relative: filter, delay, reverb, reverb decay
@@ -172,7 +172,9 @@ class KamoteKeys(ControlSurface):
         self._bank_of = {}               # 1.04: device -> parameter bank shown on the knobs
         self._page_sent = None           # 1.04: last device / bank / knob names sent to the screen
         self._param_q = deque()          # 1.06: knob-screen messages, paced (see PARAM_BUDGET)
+        self._param_fast = deque()       # 1.07: the knob's answer (name, value), sent first
         self._param_dirty = None         # 1.06: knob turned since the last tick (its reply is coalesced)
+        self._replied_this_tick = False  # 1.07: one immediate reply per tick, the rest coalesced
         self._knob_undo_at = None        # time of the last knob step while a knob undo step is open
         self._rec_quant = None           # launch quantization to put back afterwards
         self._board_sent = None
@@ -911,20 +913,25 @@ class KamoteKeys(ControlSurface):
         self._send_param_page(force=True)
         self._status('KamoteKeys: device %s' % devices[i].name)
 
-    def _send_name(self, slot, text):
-        """1.06: only when the text changed, and paced (one message per letter)."""
+    def _send_name(self, slot, text, fast=False):
+        """1.06: only when the text changed, and paced (one message per letter).
+        1.07: fast = the knob's answer, sent before the page names."""
         text = self._ascii(text)
         if self._names_sent.get(slot) == text:
             return
         self._names_sent[slot] = text
         # One group per name: a name is never split across ticks (other names in between would mix in).
-        self._param_q.append([(0xB0 | CLIP_CHANNEL, NAME_CC, slot)] + [(0xB0 | CLIP_CHANNEL, CHAR_CC, ord(c)) for c in text])
+        group = [(0xB0 | CLIP_CHANNEL, NAME_CC, slot)] + [(0xB0 | CLIP_CHANNEL, CHAR_CC, ord(c)) for c in text]
+        (self._param_fast if fast else self._param_q).append(group)
 
     def _flush_params(self):
         """1.06: the coalesced knob reply, then up to PARAM_BUDGET queued messages."""
         if self._param_dirty is not None:
             index, self._param_dirty = self._param_dirty, None
             self._send_param_reply(index)
+        while self._param_fast:                    # 1.07: the knob's answer first (small: name, value)
+            for message in self._param_fast.popleft():
+                self._send_midi(message)
         budget = PARAM_BUDGET
         while self._param_q and (budget == PARAM_BUDGET or len(self._param_q[0]) <= budget):
             group = self._param_q.popleft()
@@ -975,6 +982,9 @@ class KamoteKeys(ControlSurface):
         except Exception as error:
             self.log_message('KamoteKeys: macro %d: %s' % (index + 1, error))
         self._param_dirty = index
+        if not self._replied_this_tick:            # 1.07: the first step of a turn is answered at once
+            self._replied_this_tick = True
+            self._flush_params()
 
     def _send_param_reply(self, index):
         try:
@@ -982,14 +992,14 @@ class KamoteKeys(ControlSurface):
         except Exception:
             param = None
         self._send_param_page()
-        self._send_name(SLOT_PARAM, getattr(param, 'name', '') if param is not None else '')
-        self._send_name(SLOT_VALUE, self._value_text(param) if param is not None else '')
+        self._send_name(SLOT_PARAM, getattr(param, 'name', '') if param is not None else '', fast=True)
+        self._send_name(SLOT_VALUE, self._value_text(param) if param is not None else '', fast=True)
         if param is None:
             value = FX_NONE
         else:
             span = float(param.max - param.min) or 1.0
             value = max(0, min(126, int(round((param.value - param.min) / span * 126))))
-        self._param_q.append([(0xB0 | CLIP_CHANNEL, MACRO_CC, index), (0xB0 | CLIP_CHANNEL, MACRO_VALUE_CC, value)])
+        self._param_fast.append([(0xB0 | CLIP_CHANNEL, MACRO_CC, index), (0xB0 | CLIP_CHANNEL, MACRO_VALUE_CC, value)])
 
     def _master(self, value):
         """Fader 4: Live's master volume (top = 0 dB)."""
@@ -1601,6 +1611,7 @@ class KamoteKeys(ControlSurface):
         # Polling catches every change: mouse, other controllers, follow
         # actions, project loads and track insertion or reordering.
         self._ticks += 1
+        self._replied_this_tick = False
         self._flush_params()             # 1.06: knob screen first, paced
         if self._ticks >= FULL_REFRESH_TICKS:
             self._ticks = 0

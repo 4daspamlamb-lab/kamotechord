@@ -430,18 +430,19 @@ static void draw_param_full(void)
     /* 1.06: Live's answer is for this knob only when its index matches; until
      * then the knob's own name and "..." (never the previous knob's value). */
     unsigned fresh = index == param_knob;
+    unsigned bar = param_bar();                        /* 1.07: moves at once, Live corrects it */
     const char *name = fresh ? kk_midi_track_name(KK_SLOT_PARAM) : kk_midi_track_name(KK_SLOT_KNOBS + param_knob);
     if (!name[0]) name = kk_midi_track_name(KK_SLOT_KNOBS + param_knob);
     unsigned size = 3; while (size > 1 && text_width(name, size) > 228) --size;
     text_center(120, 66, name[0] ? name : "-", size, TEXT);
     const char *val = !fresh ? "..." : value == KK_FX_NONE ? "NO DEVICE" : kk_midi_track_name(KK_SLOT_VALUE);
     if (!val[0]) val = "...";
-    if (!fresh) value = 255;
+    if (!fresh && value != KK_FX_NONE) value = 255;
     size = 6; while (size > 2 && text_width(val, size) > 228) --size;
     text_center(120, 104 + (6 - (int)size) * 4, val, size, value == KK_FX_NONE ? AMBER : GREEN);
     /* position bar */
     pill(10, 168, 220, 14, PANEL);
-    if (value <= 126U) { int wbar = (int)(216U * value / 126U); if (wbar > 0) pill(12, 170, wbar, 10, CYAN); }
+    if (bar <= 126U) { int wbar = (int)(216U * bar / 126U); if (wbar > 0) pill(12, 170, wbar, 10, CYAN); }
     /* the 8 knobs, small; the one turned in cyan */
     for (unsigned k = 0; k < 8; ++k) {
         int cx = 2 + (int)(k % 4) * 59, cy = 192 + (int)(k / 4) * 24;

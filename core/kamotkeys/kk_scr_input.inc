@@ -117,7 +117,7 @@ static void smk_knobs(void)
         for (unsigned i = 0; i < 8; ++i) if ((d = take(i))) {
             if (!kk_midi_host_protocol()) { popup_value("MACROS", "NEED LIVE"); continue; }
             kk_midi_cc(KK_CH_ABLETON, KK_CC_MACRO + i, (unsigned)clampi(64 + d, 0, 127));
-            param_show(i);                                   /* 1.04: the Move-style parameter view, at once */
+            param_turn(i, d);                                /* 1.04/1.07: the parameter view at once, the bar moves now */
             macro_wait = (uint8_t)(i + 1); macro_wait_rev = kk_midi_macro_revision(); macro_wait_until = now_ms + 1000U;
         }
     }

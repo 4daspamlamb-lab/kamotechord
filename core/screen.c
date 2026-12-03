@@ -42,11 +42,12 @@ static uint16_t blend565(uint16_t a, uint16_t b, unsigned t /* 0..255 toward b *
 
 #include "kamotkeys/kk_scr_canvas.inc"
 /* ----------------------------------------------------------- UI state */
-enum { W_HEADER, W_INFO, W_BIG, W_SCALE, W_PIANO, W_STATUS, W_BODY, W_BOOT, W_BOOT_TEXT, W_FULL, W_PARAM, WIDGETS };
+enum { W_HEADER, W_INFO, W_BIG, W_SCALE, W_PIANO, W_STATUS, W_BODY, W_BOOT, W_BOOT_TEXT, W_FULL, W_PTOP, W_PNAME, W_PVAL, W_PGRID, WIDGETS };
 struct widget { uint8_t x, y, w, h; };
 static struct widget widgets[WIDGETS] = {   /* 0.81: W_SCALE / W_PIANO change in Clip Mode */
     {0, 0, 240, 20}, {0, 20, 240, 28}, {0, 48, 240, 66}, {0, 114, 240, 24},
-    {0, 138, 240, 68}, {0, 206, 240, 34}, {0, 20, 240, 220}, {0, 52, 240, 136}, {0, 196, 240, 30}, {0, 0, 240, 240}, {0, 0, 240, 240}};   /* 1.05: W_PARAM = full screen */
+    {0, 138, 240, 68}, {0, 206, 240, 34}, {0, 20, 240, 220}, {0, 52, 240, 136}, {0, 196, 240, 30}, {0, 0, 240, 240},
+    {0, 0, 240, 34}, {0, 34, 240, 54}, {0, 88, 240, 100}, {0, 188, 240, 52}};   /* 1.07: the full-screen parameter view in 4 parts: a value change redraws only its part */
 static uint32_t wanted[WIDGETS], drawn[WIDGETS];
 static unsigned active_mask;                         /* widgets of the current page */
 static int job = -1; static unsigned job_row; static uint32_t job_sig;
@@ -121,6 +122,26 @@ static unsigned param_view(void) { return kk.page == KK_PAGE_MAIN && param_until
 unsigned kk_screen_param_knob(void);
 unsigned kk_screen_param_knob(void) { return param_view() ? param_knob : 254U; }   /* tests: 254 = no view */
 static void param_show(unsigned knob) { param_knob = (uint8_t)knob; param_until = now_ms + 2500U; if (!param_until) param_until = 1; }
+/* 1.07: the bar moves at once on a turn (a guess, ~1/126 per step, like the
+ * script's 1/128); Live's answer replaces it as soon as it arrives. */
+static uint8_t param_guess = 255; static uint32_t param_turn_rev;
+static unsigned param_fresh(void) { unsigned index; (void)kk_midi_macro(&index); return index == param_knob; }
+static unsigned param_bar(void)
+{
+    unsigned index, value = kk_midi_macro(&index);
+    if (param_guess <= 126U && kk_midi_macro_revision() == param_turn_rev) return param_guess;   /* no answer since the turn yet */
+    return index == param_knob && value <= 126U ? value : 255U;
+}
+static void param_turn(unsigned knob, int steps)
+{
+    unsigned index, value = kk_midi_macro(&index);
+    int base = knob == param_knob && param_guess <= 126U && kk_midi_macro_revision() == param_turn_rev ? param_guess
+             : index == knob && value <= 126U ? (int)value : -1;
+    param_show(knob);
+    if (base < 0) { param_guess = 255; return; }      /* unknown yet: wait for Live */
+    base += steps; param_guess = (uint8_t)(base < 0 ? 0 : base > 126 ? 126 : base);
+    param_turn_rev = kk_midi_macro_revision();
+}
 #endif
 #include "kamotkeys/kk_scr_main.inc"
 #include "kamotkeys/kk_scr_pages.inc"
@@ -132,7 +153,7 @@ static void draw_widget(unsigned id)
     case W_INFO: draw_info(); break;
     case W_BIG: draw_big(); break;
 #ifndef KK_DEVICE_FM1
-    case W_PARAM: draw_param_full(); break;
+    case W_PTOP: case W_PNAME: case W_PVAL: case W_PGRID: draw_param_full(); break;   /* clipped to the part */
 #endif
     case W_SCALE: draw_scale(); break;
     case W_PIANO:
@@ -177,11 +198,23 @@ static void signatures(void)
     if (kk.mode == KK_MODE_CLIP) h = mixsig(strsig(h, kk_midi_track_name(8)), kk_midi_selected_track() | (uint32_t)kk_midi_host_highlight() << 8);
     wanted[W_BIG] = h;
 #ifndef KK_DEVICE_FM1
-    {   /* 1.05: the full-screen parameter view */
-        unsigned count, bank = kk_midi_bank(&count), index, value = kk_midi_macro(&index);
-        uint32_t p = mixsig(base, 0xA11U + param_knob);
-        for (unsigned s = KK_SLOT_PARAM; s < KK_SLOT_KNOBS + 8U; ++s) p = strsig(p, kk_midi_track_name(s));
-        wanted[W_PARAM] = mixsig(mixsig(p, value | index << 8), bank | count << 8);
+    {   /* 1.07: the full-screen parameter view, part by part */
+        unsigned count, bank = kk_midi_bank(&count), index, value = kk_midi_macro(&index), shown = param_bar(), mode = param_knob > 7;
+        uint32_t p = mixsig(base, 0xA11U + mode);
+        p = strsig(strsig(p, kk_midi_track_name(KK_SLOT_DEVICE)), kk_midi_track_name(KK_SLOT_BANK));
+        wanted[W_PTOP] = mixsig(p, bank | count << 8);
+        p = mixsig(base, 0xA22U + param_knob);
+        p = strsig(mixsig(p, param_fresh()), param_fresh() ? kk_midi_track_name(KK_SLOT_PARAM) : kk_midi_track_name(KK_SLOT_KNOBS + (param_knob & 7)));
+        if (mode) p = strsig(strsig(p, kk_midi_track_name(KK_SLOT_DEVICE)), kk_midi_track_name(KK_SLOT_BANK));
+        wanted[W_PNAME] = p;
+        p = mixsig(base, 0xA33U + param_knob);
+        p = mixsig(strsig(mixsig(p, param_fresh()), kk_midi_track_name(KK_SLOT_VALUE)), shown | (value == KK_FX_NONE) << 8);
+        if (mode) for (unsigned s = KK_SLOT_KNOBS; s < KK_SLOT_KNOBS + 8U; ++s) p = strsig(p, kk_midi_track_name(s));
+        wanted[W_PVAL] = p;
+        p = mixsig(base, 0xA44U + param_knob);
+        for (unsigned s = KK_SLOT_KNOBS; s < KK_SLOT_KNOBS + 8U; ++s) p = strsig(p, kk_midi_track_name(s));
+        wanted[W_PGRID] = p;
+        (void)index;
     }
 #endif
     wanted[W_SCALE] = mixsig(mixsig(base, kk.scale.scale), kk.scale.root);
@@ -238,7 +271,7 @@ static void set_page_widgets(void)
 #ifndef KK_DEVICE_FM1
     shown_param = param_view();
     if (!booting && shown_param) {                     /* 1.05: the parameter, full screen */
-        active_mask = 1U << W_PARAM;
+        active_mask = (1U << W_PTOP) | (1U << W_PNAME) | (1U << W_PVAL) | (1U << W_PGRID);
         for (unsigned i = 0; i < WIDGETS; ++i) drawn[i] = ~wanted[i];
         job = -1;
         return;

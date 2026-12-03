@@ -163,7 +163,7 @@ class T(unittest.TestCase):
     def drain(self):
         """1.06: send everything the knob screen has queued (paced in Live)."""
         self.s._flush_params()
-        while self.s._param_q: self.s._flush_params()
+        while self.s._param_q or self.s._param_fast: self.s._flush_params()
     def press(self, pad, ch=15): deliver((0x90 | ch, 36 + pad, 127)); deliver((0x80 | ch, 36 + pad, 0))
     def state(self, pad): return [m[2] for m in self.s.sent if m[0] == 0xBF and m[1] == STATE_CC + pad][-1]
 
@@ -322,13 +322,15 @@ class T(unittest.TestCase):
         for _ in range(4): self.s.update_display()
         self.s.sent.clear()
         for _ in range(10): deliver((0xBE, 55, 65))
+        first = list(self.s.sent)                                          # 1.07: the first step answered at once
+        self.assertLessEqual(len(first), PARAM_BUDGET + 13 + 40)         # answer + about the budget (a name is never split)
+        self.assertEqual([m[2] for m in first if m[1] == MACRO_VALUE_CC], [1])   # the first step's value at once, before the page
         self.s.update_display()
-        first = list(self.s.sent)
-        self.assertLessEqual(len(first), PARAM_BUDGET + 13)              # one tick: about the budget (a name is never split)
-        for _ in range(6): self.s.update_display()
         values = [m[2] for m in self.s.sent if m[1] == MACRO_VALUE_CC]
-        self.assertEqual(values, [int(round(10 / 128.0 * 126))])          # one reply, the latest value
-        self.s.sent.clear(); deliver((0xBE, 55, 65)); self.s.update_display()
+        self.assertEqual(values, [1, int(round(10 / 128.0 * 126))])       # next tick: the latest value, once
+        for _ in range(8): self.s.update_display()
+        self.assertEqual(len(self.s._param_q), 0)                          # the page followed
+        self.s.update_display(); self.s.sent.clear(); deliver((0xBE, 55, 65)); self.s.update_display()
         self.assertNotIn((0xBF, NAME_CC, 9), self.s.sent)                  # same parameter: its name is not resent
 
     def test_unmapped_rack_shows_the_instrument(self):
