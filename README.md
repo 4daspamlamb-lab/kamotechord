@@ -236,16 +236,16 @@ Encoders are numbered E1–E8, left to right; SMK37 OPEN calls them K1–K4, SEL
 
 | Knob | Main screen | SHIFT (top C) held | Patch page | ARP page | BT menu |
 |---|---|---|---|---|---|
-| E1 | **Macro 1** of Live's selected track | BPM (Live's tempo when connected) | **Key** (root) | Type | Bluetooth on/off |
-| E2 | Macro 2 | **Filter** (left low-pass, right high-pass) | **Scale** (23) | Direction / strum speed | BT audio on/off |
-| E3 | Macro 3 | **Delay** amount | **Brightness** | Division / strum by TIME or BARS | BLE role DEVICE/HOST |
-| E4 | Macro 4 | **Reverb** amount | Internal synth on/off | Gate | Clock INT/MIDI |
-| E5 | Macro 5 | **Reverb decay** | MIDI OUT ports | Swing | Host list: device |
-| E6 | Macro 6 | | **Voicing** (CHORD KEYS) | Octaves | |
-| E7 | Macro 7 | | **CHORD KEYS** | | Action |
-| E8 | Macro 8 | Master volume | Master volume | Master volume | |
+| E1 | **Knob 1** of the selected device | BPM (Live's tempo when connected) | **Key** (root) | Type | Bluetooth on/off |
+| E2 | Knob 2 | **Filter** (left low-pass, right high-pass) | **Scale** (23) | Direction / strum speed | BT audio on/off |
+| E3 | Knob 3 | **Delay** amount | **Brightness** | Division / strum by TIME or BARS | BLE role DEVICE/HOST |
+| E4 | Knob 4 | **Reverb** amount | Internal synth on/off | Gate | Clock INT/MIDI |
+| E5 | Knob 5 | **Reverb decay** | MIDI OUT ports | Swing | Host list: device |
+| E6 | Knob 6 | | **Voicing** (CHORD KEYS) | Octaves | |
+| E7 | Knob 7 | | **CHORD KEYS** | | Action |
+| E8 | Knob 8 | Master volume | Master volume | Master volume | |
 
-- **Macros** (default): the 8 macros of the first rack on Live's selected track (no rack: the first device's first 8 controls), like Ableton Move; the screen shows the macro's name and value from Live. Needs the Remote Script.
+- **Device knobs** (default, like Ableton Move): E1–E8 control the **device selected in Live** on the selected track, in Live's own 8-parameter banks (the same as Push / Move: a best-of bank first). A rack gives its macros; a rack whose macros are not mapped (most browser presets) is looked through to the instrument inside; gaps in a bank are filled with the device's other parameters. **SHIFT + ◀ / ▶** = previous / next bank (remembered per device), **SHIFT + OCT − / +** = previous / next device on the track. Turning a knob shows the parameter **full screen**: device and bank, the parameter name, **Live's own value text** (e.g. `1.20 kHz`, `-6.0 dB`), a position bar and the 8 knob names; a new device or bank shows its 8 knobs. The keyboard remembers each knob's value, so switching knobs shows it at once. Needs the Remote Script.
 - **Effects** (SHIFT held): the script finds them on the selected track by name (also inside racks): an Auto Filter, any delay or Echo, any reverb. The screen shows the value, or `NO REVERB` etc.
 - **NOTE REPEAT held:** E1 = repeat rate. **Step Mode, a step held:** E1 / E2 / E3 = its velocity / length / repeats; with AUTO on, E1–E8 = its macro automation.
 - **Diagnostics** (hold BT 1.5 s): E1 RGB test, E2 RGB timing, **E3 pad sensitivity** 1–10 (10 = MAX, default).

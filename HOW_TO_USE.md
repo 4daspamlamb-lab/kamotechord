@@ -50,7 +50,8 @@ Each time you update KamoteKeys, also replace the Remote Script folder and resta
 | **Fader 2** | Live: volume of the selected track |
 | **Fader 3** | Live: Macro 1 of the selected track's rack (no rack: Send A) |
 | **Fader 4** | **Master volume** (the keyboard and Live's master) |
-| **E1 – E8** | The **8 macros** of Live's selected track (like Move); the screen shows the name and value |
+| **E1 – E8** | The **selected device** in Live, like Move: 8 parameters per bank (a rack: its macros). The screen shows the parameter and Live's value full screen |
+| **SHIFT + ◀ / ▶**, **SHIFT + OCT − / +** | Previous / next parameter bank; previous / next device on the track |
 | **SHIFT (top C) + E1 – E5** | BPM, then the selected track's **filter**, **delay**, **reverb**, **reverb decay** |
 | **PATCH** | Patch page: **E1 key**, **E2 scale**, **E3 brightness**, E4 internal synth, E5 MIDI out, **E6 voicing**, **E7 CHORD KEYS** |
 | **ARP** | Arpeggiator on/off. **Hold**: ARP settings (type: arpeggio, strum, chord repeat, humanize; turn while holding: closes on release) |

@@ -1,5 +1,33 @@
 # Changelog
 
+## KamoteKeys 1.10 (development snapshot)
+
+- **Faster and smoother:** profiled and optimized: pad colours worked out every 4 ms instead of on every poll, ripples skipped when none can reach a pad, faster screen fills and keyboard drawing (about half the processing for the same playing). Remote Script: Live's lists read once per display tick, Step Mode pads in one pass over the notes.
+
+## KamoteKeys 1.09 (development snapshot)
+
+- **Knob switches show the value at once:** the keyboard remembers all 8 knobs' values (the device page brings them). Turning is answered every 40 ms and the value bar glides.
+
+## KamoteKeys 1.08 (development snapshot)
+
+- **Knob screen survives lost MIDI:** a name is kept only when it arrived complete, a value only together with its knob number; names and values repair themselves.
+
+## KamoteKeys 1.07 (development snapshot)
+
+- The knob's answer goes before the device page; the parameter screen redraws only the part that changed; the bar moves before Live answers.
+
+## KamoteKeys 1.06 (development snapshot)
+
+- Knob screen messages are paced and sent only when they change (single letters and wrong values came from an overflowing input buffer). Bank / device CCs moved off Sustain / Portamento.
+
+## KamoteKeys 1.05 (development snapshot)
+
+- **All 8 knobs on the instrument:** a rack without mapped macros is looked through to the instrument inside; no empty knobs. **Full-screen parameter view.**
+
+## KamoteKeys 1.04 (development snapshot)
+
+- **Move-style device knobs:** E1–E8 control the device selected in Live, in Live's own 8-parameter banks (racks: macros). SHIFT + ◀ / ▶ = bank, SHIFT + OCT − / + = device. The screen shows the device, bank, parameter, Live's value text and the 8 knob names.
+
 ## KamoteKeys 1.03 (development snapshot)
 
 - **PARA works like Live's space bar:** it stops the transport and its clips; the next press starts them again (0.99's Stop All Clips is gone). Remote Script.

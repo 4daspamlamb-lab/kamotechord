@@ -33,10 +33,10 @@ kbd{background:#2a2e37;border-radius:4px;padding:1px 6px;font:inherit;font-weigh
 .kn b{display:block;font-size:12.5px}.kn span{font-size:11px;color:#9aa0ab}
 </style>
 <h1><span>KNOBS</span> · pages, ARP types, CHORD KEYS, Note Repeat, step automation</h1>
-<div class="sub">KamoteKeys · SMK-37 · macros and effects need the KamoteKeys Remote Script · <span style="color:#60a5fa">blue = with SHIFT (top C) held</span></div>
+<div class="sub">KamoteKeys · SMK-37 · device knobs and effects need the KamoteKeys Remote Script · <span style="color:#60a5fa">blue = with SHIFT (top C) held</span></div>
 
 <h2>Knob pages</h2>
-<div style="font-size:13px;color:#9aa0ab;margin:-4px 0 8px">1 · <b style="color:#e8e8ec">Default: MACRO page</b> (like Move): the 8 macros of the selected track's first rack; no rack = the first 8 controls of its first device. The screen shows the name and value.</div>
+<div style="font-size:13px;color:#9aa0ab;margin:-4px 0 8px">1 · <b style="color:#e8e8ec">Default: DEVICE page</b> (like Move): the device selected in Live, 8 parameters per bank (Live's own banks, best-of first; a rack: its macros; a rack without mapped macros: the instrument inside). <b>SHIFT + ◀ / ▶</b> = bank, <b>SHIFT + OCT − / +</b> = device. Turning a knob shows it <b>full screen</b>: parameter, Live's value (e.g. 1.20 kHz), a bar and the 8 knob names.</div>
 <div class="knobs" id="kn1"></div>
 <div style="font-size:13px;color:#9aa0ab;margin:14px 0 8px">2 · <b style="color:#60a5fa">Hold SHIFT (top C) + knobs: MIX page</b>: tempo and the selected track's effects</div>
 <div class="knobs" id="kn2"></div>
@@ -80,7 +80,7 @@ kbd{background:#2a2e37;border-radius:4px;padding:1px 6px;font:inherit;font-weigh
 function knobs(id,list,col){const d=document.getElementById(id);list.forEach((k,i)=>{const e=document.createElement('div');e.className='kn';e.style.borderColor=k[2]||col;
  e.innerHTML='<div class="dial" style="border-color:'+(k[2]||col)+'"></div><b>E'+(i+1)+' · '+k[0]+'</b><span>'+k[1]+'</span>';d.appendChild(e)})}
 const NEW='#22c55e';
-knobs('kn1',[['MACRO 1','selected rack'],['MACRO 2',''],['MACRO 3',''],['MACRO 4',''],['MACRO 5',''],['MACRO 6',''],['MACRO 7',''],['MACRO 8','']],NEW);
+knobs('kn1',[['PARAM 1','selected device'],['PARAM 2',''],['PARAM 3',''],['PARAM 4',''],['PARAM 5',''],['PARAM 6',''],['PARAM 7',''],['PARAM 8','']],NEW);
 knobs('kn2',[['BPM','Live tempo'],['FILTER','LP ↔ HP'],['DELAY','amount'],['REVERB','amount'],['SUSTAIN','reverb decay'],['—',''],['—',''],['MASTER','volume']],'#3b82f6');
 knobs('kn3',[['KEY','root'],['SCALE','23 scales'],['BRIGHTNESS','pads'],['SYNTH','on / off'],['MIDI OUT','auto / all / …'],['VOICING','close / spread / drop 2',NEW],['CHORD KEYS','m9, maj9 … scale 9th',NEW],['MASTER','volume']],'#4b5563');
 knobs('kn4',[['TYPE','arp / strum …'],['DIRECTION','strum: speed'],['DIVISION','strum: TIME / BARS',NEW],['GATE','%'],['SWING','%'],['OCTAVES','1–4'],['—',''],['MASTER','volume']],'#4b5563');

@@ -159,7 +159,9 @@ Channel 14 never reaches the internal synth.
 | 53 | SHIFT + top B | double the selected clip's loop |
 | 54 | KNOB BANK (sent just before CC 25) | fixed record length in bars, 0 = off |
 | 50 | top F | quantize the selected clip |
-| 55–62 | E1–E8 (main screen) | macro 1–8 of the selected track's first rack (else its first device), relative: 64 + knob steps; the script answers on channel 16 CC 118 / 119 and the name in slot 9 |
+| 55–62 | E1–E8 (main screen) | knob 1–8 of the selected device's shown bank (a rack: its macros), relative: 64 + knob steps, 1/128 of the range per step; the script answers on channel 16 (CC 118 / 119, name slots 9 / 10) |
+| 14 | SHIFT + ◀ / ▶ | parameter bank, relative (63 = previous, 65 = next) |
+| 15 | SHIFT + OCT − / + | device on the selected track, relative (63 / 65) |
 | 63 | Clip Mode low G / F# / G# / F / A | pad mode: 0 normal (play / stop + select), 1 play, 2 stop, 3 mute, 4 scenes (pads 1–8 launch scenes; the script sends scene states on CC 80–87 and scene names in slots 0–7) |
 
 Top G# sends CC 36 (finish & next track). Top C is SHIFT and sends nothing; while it is held, top G# / A# send CC 29 / 28 (scene up / down), top F# CC 30 (launch scene) and top F / G CC 31 / 32 (track left / right); SHIFT + top E changes the fixed length on the keyboard (nothing is sent). In Clip Mode, low E (MOVE) held + top G# / A# send CC 33 / 34 (move the clip). The top keys send these in every mode.
@@ -172,11 +174,13 @@ Top G# sends CC 36 (finish & next track). Top C is SHIFT and sends nothing; whil
 
 | CC | Meaning |
 |---|---|
-| 111 | start a name: 0–7 = the 8 tracks shown (Scene Mode: the 8 scenes), 8 = Live's selected track, 9 = the macro just turned |
+| 111 | start a name: 0–7 = the 8 tracks shown (Scene Mode: the 8 scenes), 8 = Live's selected track, 9 = the parameter just turned, 10 = its value text, 11 = device, 12 = bank, 13–20 = the 8 knob names |
 | 112 | next character of that name (ASCII 32–126, at most 12) |
 | 113 | Live's selected track number (1 based, 0 = none) |
 | 114–117 | new position of the effect just changed, 0–126 (filter: 63 = open, lower = low-pass, higher = high-pass); 127 = the track has no such device |
-| 118 / 119 | macro just turned: index 0–7 / value 0–126 (127 = no device); its name arrives in name slot 9 |
+| 118 / 119 | knob value: index 0–7 then value 0–126 (127 = no device); the value counts only right after its index; the value text in slot 10 is sent just before (the keyboard remembers both per knob) |
+| 98 | end of a name in slots 9–20 = its length; the keyboard keeps the name only if every letter arrived |
+| 96 / 97 | bank shown (0 based) / number of banks |
 
 ## Notes received from the host
 
