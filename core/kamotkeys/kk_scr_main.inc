@@ -424,25 +424,23 @@ static void draw_param_full(void)
         }
         return;
     }
-    /* the knob turned: its name and Live's value, big */
+    /* the knob turned: its name and Live's value, big (1.09: from the
+     * per-knob cache, so a knob switch shows its value at once) */
     p = append(buf, "E"); decimal(p, (int)param_knob + 1);
     text_center(120, 40, buf, 2, DIM);
-    /* 1.06: Live's answer is for this knob only when its index matches; until
-     * then the knob's own name and "..." (never the previous knob's value). */
-    unsigned fresh = index == param_knob;
-    unsigned bar = param_bar();                        /* 1.07: moves at once, Live corrects it */
-    const char *name = fresh ? kk_midi_track_name(KK_SLOT_PARAM) : kk_midi_track_name(KK_SLOT_KNOBS + param_knob);
-    if (!name[0]) name = kk_midi_track_name(KK_SLOT_KNOBS + param_knob);
+    const char *name = kk_midi_track_name(KK_SLOT_KNOBS + param_knob);
+    if (!name[0]) name = kk_midi_track_name(KK_SLOT_PARAM);
     unsigned size = 3; while (size > 1 && text_width(name, size) > 228) --size;
     text_center(120, 66, name[0] ? name : "-", size, TEXT);
-    const char *val = !fresh ? "..." : value == KK_FX_NONE ? "NO DEVICE" : kk_midi_track_name(KK_SLOT_VALUE);
-    if (!val[0]) val = "...";
-    if (!fresh && value != KK_FX_NONE) value = 255;
+    const char *val; unsigned kv = kk_midi_knob(param_knob, &val);
+    if (kv == KK_FX_NONE) val = "NO DEVICE";
+    else if (!val[0]) val = "...";
     size = 6; while (size > 2 && text_width(val, size) > 228) --size;
-    text_center(120, 104 + (6 - (int)size) * 4, val, size, value == KK_FX_NONE ? AMBER : GREEN);
-    /* position bar */
+    text_center(120, 104 + (6 - (int)size) * 4, val, size, kv == KK_FX_NONE ? AMBER : GREEN);
+    (void)value; (void)index;
+    /* position bar (glides; see param_glide) */
     pill(10, 168, 220, 14, PANEL);
-    if (bar <= 126U) { int wbar = (int)(216U * bar / 126U); if (wbar > 0) pill(12, 170, wbar, 10, CYAN); }
+    if (bar_x16 >= 0) { int wbar = 216 * bar_x16 / (126 * 16); if (wbar > 0) pill(12, 170, wbar, 10, CYAN); }
     /* the 8 knobs, small; the one turned in cyan */
     for (unsigned k = 0; k < 8; ++k) {
         int cx = 2 + (int)(k % 4) * 59, cy = 192 + (int)(k / 4) * 24;

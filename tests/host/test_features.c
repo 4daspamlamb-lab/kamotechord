@@ -558,6 +558,15 @@ void test_device_knobs(void)
       CHECK(kk_midi_macro(&idx) == 80 && idx == 2, "a value without its knob number is ignored"); }
     host_name(KK_SLOT_VALUE, "2.40 kHz");
     CHECK(!strcmp(kk_midi_track_name(KK_SLOT_VALUE), "2.40 kHz"), "a complete one is kept");
+    /* 1.09: every knob's value is remembered: switching knobs shows it at once */
+    host_name(KK_SLOT_VALUE, "35 %"); host_in(0xBF, KK_HOST_MACRO_CC, 0); host_in(0xBF, KK_HOST_MACRO_VALUE_CC, 44);
+    host_name(KK_SLOT_VALUE, "2.40 kHz"); host_in(0xBF, KK_HOST_MACRO_CC, 2); host_in(0xBF, KK_HOST_MACRO_VALUE_CC, 81);
+    { const char *t; CHECK(kk_midi_knob(0, &t) == 44 && !strcmp(t, "35 %"), "knob 1 remembered (%s)", t);
+      CHECK(kk_midi_knob(2, &t) == 81 && !strcmp(t, "2.40 kHz"), "knob 3 remembered"); }
+    kk.encoder[0] = 1; frames(2, 20);
+    CHECK(kk_screen_param_knob() == 0, "E1: its view at once");
+    host_name(KK_SLOT_DEVICE, "Drift");
+    { const char *t; CHECK(kk_midi_knob(0, &t) == 255 && !t[0], "another device: values forgotten"); }
     frames(150, 20);
     /* SHIFT + < / > = bank; SHIFT + OCT = device; no undo / redo / octave */
     int oct = kk.octave;

@@ -25,6 +25,10 @@ static uint8_t bank_index, bank_count;   /* 1.04 */
  * after its knob number. A lost MIDI message then never shows half a name
  * or one knob's value on another. */
 static char stage[KK_TRACK_NAME_LEN + 1]; static uint8_t stage_len, macro_pending;
+/* 1.09: the last value (0..126, 255 unknown) and value text of each of the 8
+ * knobs, so moving to another knob shows its value at once. */
+static uint8_t knob_val[8] = {255, 255, 255, 255, 255, 255, 255, 255}; static char knob_text[8][KK_TRACK_NAME_LEN + 1];
+static void knobs_forget(void) { memset(knob_val, 255, sizeof knob_val); memset(knob_text, 0, sizeof knob_text); }
 static uint8_t name_slot = 255, name_pos, sel_track;
 static uint8_t clip_notes[128];          /* 0.89: notes the selected clip plays (display only) */
 static uint8_t fx_values[4] = {255, 255, 255, 255};   /* 0.82: last reply per effect */
@@ -208,6 +212,8 @@ int kk_midi_input(unsigned source, const uint8_t *m, size_t n)
             }
         } else if (type == 0xb0 && d1 == KK_HOST_NAME_END_CC) {
             if (name_slot >= KK_SLOT_PARAM && name_slot < KK_NAME_SLOTS && stage_len == d2) {
+                stage[stage_len] = 0;
+                if (name_slot == KK_SLOT_DEVICE && strcmp(track_names[name_slot], stage)) knobs_forget();   /* another device */
                 memcpy(track_names[name_slot], stage, stage_len); track_names[name_slot][stage_len] = 0;
                 if (name_slot >= KK_SLOT_DEVICE) ++page_revision;
                 ++input_revision;
@@ -218,9 +224,14 @@ int kk_midi_input(unsigned source, const uint8_t *m, size_t n)
         } else if (type == 0xb0 && d1 == KK_HOST_MACRO_CC) {
             macro_pending = (uint8_t)(0x80U | (d2 & 7U));
         } else if (type == 0xb0 && d1 == KK_HOST_MACRO_VALUE_CC) {
-            if (macro_pending) { macro_index = macro_pending & 7U; macro_value = (uint8_t)d2; ++macro_revision; ++input_revision; }
+            if (macro_pending) {
+                macro_index = macro_pending & 7U; macro_value = (uint8_t)d2; ++macro_revision; ++input_revision;
+                knob_val[macro_index] = (uint8_t)d2;                      /* 1.09: with the value text sent just before */
+                memcpy(knob_text[macro_index], track_names[KK_SLOT_VALUE], sizeof knob_text[0]);
+            }
             macro_pending = 0;
         } else if (type == 0xb0 && (d1 == KK_HOST_BANK_CC || d1 == KK_HOST_BANKS_CC)) {
+            if (d1 == KK_HOST_BANK_CC && bank_index != d2) knobs_forget();   /* 1.09: another bank */
             if (d1 == KK_HOST_BANK_CC) bank_index = (uint8_t)d2; else bank_count = (uint8_t)d2;
             ++page_revision; ++input_revision;
         } else if (type == 0xb0 && d1 == KK_HOST_SELTRACK_CC) {
@@ -261,7 +272,7 @@ void kk_midi_remote_clear(void)
     for (unsigned s = 0; s < 2; ++s) for (unsigned k = 0; k < 128; ++k) remote_notes[s][k] = 0;
     for (unsigned p = 0; p < 16; ++p) clip_states[p] = KK_CLIP_UNKNOWN;
     host_protocol = 0; host_tempo = 0; host_scene = 0; host_highlight = 127;
-    memset(track_names, 0, sizeof track_names); name_slot = 255; sel_track = 0;
+    memset(track_names, 0, sizeof track_names); name_slot = 255; sel_track = 0; knobs_forget();
     memset(clip_notes, 0, sizeof clip_notes);
     for (unsigned p = 0; p < 16; ++p) step_codes[p] = KK_STEPC_OUTSIDE;
     for (unsigned i = 0; i < sizeof step_info; ++i) step_info[i] = 0;
@@ -275,6 +286,7 @@ uint32_t kk_midi_fx_revision(void) { return fx_revision; }
 const char *kk_midi_track_name(unsigned slot) { return host_protocol && slot < KK_NAME_SLOTS ? track_names[slot] : ""; }
 uint32_t kk_midi_page_revision(void) { return page_revision; }
 unsigned kk_midi_bank(unsigned *count) { *count = bank_count; return bank_index; }
+unsigned kk_midi_knob(unsigned k, const char **text) { k &= 7U; *text = host_protocol ? knob_text[k] : ""; return host_protocol ? knob_val[k] : 255U; }
 unsigned kk_midi_macro(unsigned *index) { *index = macro_index; return macro_value; }
 uint32_t kk_midi_macro_revision(void) { return macro_revision; }
 unsigned kk_midi_selected_track(void) { return host_protocol ? sel_track : 0; }

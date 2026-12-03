@@ -74,6 +74,7 @@ BANK_INDEX_CC, BANK_COUNT_CC = 96, 97    # 1.04: ch 16 to the keyboard: bank sho
 SLOT_PARAM, SLOT_VALUE, SLOT_DEVICE, SLOT_BANK, SLOT_KNOBS = 9, 10, 11, 12, 13
 NAME_END_CC = 98       # 1.08: after a name in slots 9+: its length (the keyboard keeps it only if complete)
 HEAL_TICKS = 4         # 1.08: one page name resent every 4 ticks (repairs anything lost)
+REPLY_GAP = 0.04       # 1.09: a turning knob is answered at most every 40 ms
 PARAM_BUDGET = 32      # 1.06/1.07: page messages per display tick (the keyboard buffers 128); the knob's answer goes first
 STEP_EDIT_CC = 20                        # 0.91: ch 14 CC 20 / 21 / 22 = held steps' velocity / length / repeats
 STEP_AUTO_CC, STEP_AUTO_STATE_CC = 30, 38   # 0.93: ch 14 CC 30-37 = held steps' macro automation; CC 38 = AUTO on / off
@@ -177,7 +178,7 @@ class KamoteKeys(ControlSurface):
         self._param_fast = deque()       # 1.07: the knob's answer (name, value), sent first
         self._heal_tick = self._heal_next = 0   # 1.08: slow re-send of the page names
         self._param_dirty = None         # 1.06: knob turned since the last tick (its reply is coalesced)
-        self._replied_this_tick = False  # 1.07: one immediate reply per tick, the rest coalesced
+        self._reply_index, self._reply_time, self._reply_count = None, 0.0, 0   # 1.09: last answer (knob, time)
         self._knob_undo_at = None        # time of the last knob step while a knob undo step is open
         self._rec_quant = None           # launch quantization to put back afterwards
         self._board_sent = None
@@ -995,6 +996,9 @@ class KamoteKeys(ControlSurface):
         for i, name in enumerate(names):
             self._send_name(SLOT_KNOBS + i, name)
         self._param_q.append([(0xB0 | CLIP_CHANNEL, BANK_INDEX_CC, min(b, 127)), (0xB0 | CLIP_CHANNEL, BANK_COUNT_CC, min(len(banks), 127))])
+        for i, param in enumerate(banks[b][1] if banks else []):   # 1.09: every knob's value too
+            if param is not None:
+                self._send_param_value(i, param, fast=False)
 
     def _macro(self, index, steps):
         """Knob index+1 turned: change the parameter now; the screen reply goes
@@ -1009,8 +1013,10 @@ class KamoteKeys(ControlSurface):
         except Exception as error:
             self.log_message('KamoteKeys: macro %d: %s' % (index + 1, error))
         self._param_dirty = index
-        if not self._replied_this_tick:            # 1.07: the first step of a turn is answered at once
-            self._replied_this_tick = True
+        # 1.07/1.09: answered at once when another knob is turned, or 40 ms after
+        # the last answer (smooth, ~25 updates a second); otherwise on the next tick.
+        now = time.time()
+        if index != self._reply_index or now - self._reply_time >= REPLY_GAP:
             self._flush_params()
 
     def _send_param_reply(self, index):
@@ -1019,14 +1025,25 @@ class KamoteKeys(ControlSurface):
         except Exception:
             param = None
         self._send_param_page()
-        self._send_name(SLOT_PARAM, getattr(param, 'name', '') if param is not None else '', fast=True)
-        self._send_name(SLOT_VALUE, self._value_text(param) if param is not None else '', fast=True)
+        self._reply_count = (self._reply_count + 1) % 8
+        if index != self._reply_index or not self._reply_count:   # 1.09: the name on a knob switch (and now and then)
+            self._send_name(SLOT_PARAM, getattr(param, 'name', '') if param is not None else '', fast=True)
+        self._reply_index, self._reply_time = index, time.time()
+        self._send_param_value(index, param, fast=True)
+
+    def _send_param_value(self, index, param, fast):
+        """Value text + the paired knob number and value, as ONE group (1.08:
+        the keyboard keeps them together; 1.09: and remembers them per knob,
+        so nothing may come in between)."""
+        text = self._ascii(self._value_text(param) if param is not None else '')
+        self._names_sent[SLOT_VALUE] = text
         if param is None:
             value = FX_NONE
         else:
             span = float(param.max - param.min) or 1.0
             value = max(0, min(126, int(round((param.value - param.min) / span * 126))))
-        self._param_fast.append([(0xB0 | CLIP_CHANNEL, MACRO_CC, index), (0xB0 | CLIP_CHANNEL, MACRO_VALUE_CC, value)])
+        group = self._name_group(SLOT_VALUE, text) + [(0xB0 | CLIP_CHANNEL, MACRO_CC, index), (0xB0 | CLIP_CHANNEL, MACRO_VALUE_CC, value)]
+        (self._param_fast if fast else self._param_q).append(group)
 
     def _master(self, value):
         """Fader 4: Live's master volume (top = 0 dB)."""
@@ -1638,7 +1655,6 @@ class KamoteKeys(ControlSurface):
         # Polling catches every change: mouse, other controllers, follow
         # actions, project loads and track insertion or reordering.
         self._ticks += 1
-        self._replied_this_tick = False
         self._heal()
         self._flush_params()             # 1.06: knob screen first, paced
         if self._ticks >= FULL_REFRESH_TICKS:

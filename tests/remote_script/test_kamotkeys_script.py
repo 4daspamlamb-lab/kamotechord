@@ -160,6 +160,16 @@ class T(unittest.TestCase):
         self.song = Song(6)                       # fewer tracks than pads on purpose
         self.s = KamoteKeys(CInstance(self.song))
         self.drain()
+    def knob_values(self):
+        """1.09: {knob: (value text, value)} from what the script sent (text, then knob, then value)."""
+        out, slot, text, knob = {}, None, {}, None
+        for st, cc, v in self.s.sent:
+            if st != 0xBF: continue
+            if cc == 111: slot = v; text[slot] = ''
+            elif cc == 112 and slot is not None: text[slot] += chr(v)
+            elif cc == 118: knob = v
+            elif cc == 119 and knob is not None: out[knob] = (text.get(10, ''), v); knob = None
+        return out
     def drain(self):
         """1.06: send everything the knob screen has queued (paced in Live)."""
         self.s._flush_params()
@@ -277,11 +287,11 @@ class T(unittest.TestCase):
         self.s.sent.clear(); deliver((0xBE, 55 + 2, 64 + 10)); self.drain()   # E3 +10; 1.06: the reply on the next ticks
         self.assertAlmostEqual(rack.parameters[3].value, 0.5 + 10 / 128.0)
         self.assertIn((0xBF, NAME_CC, 9), self.s.sent); self.assertIn((0xBF, MACRO_CC, 2), self.s.sent)
-        self.assertEqual([m[2] for m in self.s.sent if m[1] == MACRO_VALUE_CC], [73])
+        self.assertEqual(self.knob_values()[2][1], 73)                            # 1.09: knob 3's value (the page brings all 8)
         t.devices = [Device('Operator', [Param('Osc-A Level', 0.0, 0.0, 1.0)])]   # no rack: first device's controls
         self.s.sent.clear(); deliver((0xBE, 55, 64 + 5)); self.drain(); self.assertAlmostEqual(t.devices[0].parameters[1].value, 5 / 128.0)
         t.devices = []; self.s.sent.clear(); deliver((0xBE, 55, 65)); self.drain()
-        self.assertEqual([m[2] for m in self.s.sent if m[1] == MACRO_VALUE_CC], [127])   # no device
+        self.assertEqual(self.knob_values()[0][1], 127)                           # no device
 
     def test_move_style_device_banks(self):
         """1.04: the knobs follow Live's selected device, in banks of 8 (SHIFT +
@@ -302,7 +312,8 @@ class T(unittest.TestCase):
             return out
         self.s.sent.clear(); deliver((0xBE, 55, 65)); self.drain()
         x = texts(); self.assertEqual((x[11], x[12], x[13], x[20], x[9]), ('Wavetable', 'Bank 1', 'P1', 'P8', 'P1'))
-        self.assertEqual(x[10], '0.008')                                   # Live's value text
+        self.assertEqual(self.knob_values()[0][0], '0.008')                # Live's value text, paired with knob 1
+        self.assertEqual(self.knob_values()[7], ('0.000', 0))               # 1.09: the page brings every knob's value
         self.s.sent.clear(); self.drain(); deliver((0xBE, 14, 65)); self.drain(); x = texts()   # SHIFT + >: bank 2
         self.assertEqual((x[12], x[13]), ('Bank 2', 'P9')); self.assertIn((0xBF, 96, 1), self.s.sent); self.assertIn((0xBF, 97, 3), self.s.sent)
         deliver((0xBE, 55, 66)); self.assertAlmostEqual(synth.parameters[9].value, 2 / 128.0)   # E1 = P9 now
@@ -330,9 +341,11 @@ class T(unittest.TestCase):
         self.assertEqual(values, [1, int(round(10 / 128.0 * 126))])       # next tick: the latest value, once
         for _ in range(8): self.s.update_display()
         self.assertEqual(len(self.s._param_q), 0)                          # the page followed
-        self.s.update_display(); self.s.sent.clear(); deliver((0xBE, 55, 65))
-        self.assertIn((0xBF, NAME_CC, 9), self.s.sent)                     # 1.08: name + value every time (repairs losses)
+        self.s.update_display(); self.s.sent.clear(); deliver((0xBE, 55 + 1, 65))
+        self.assertIn((0xBF, NAME_CC, 9), self.s.sent)                     # 1.09: another knob: its name + value at once
         self.assertIn((0xBF, 98, len('Parameter nu')), self.s.sent)        # with the commit marker (12 letters)
+        self.s._reply_time = 0.0; self.s.sent.clear(); deliver((0xBE, 55 + 1, 65))
+        self.assertEqual(self.knob_values()[1][1], 2)                      # 40 ms later: the value again, at once (2 steps)
 
     def test_unmapped_rack_shows_the_instrument(self):
         """1.05: a rack without mapped macros: the knobs control the instrument inside."""
