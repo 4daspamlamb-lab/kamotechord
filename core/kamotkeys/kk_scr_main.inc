@@ -427,12 +427,16 @@ static void draw_param_full(void)
     /* the knob turned: its name and Live's value, big */
     p = append(buf, "E"); decimal(p, (int)param_knob + 1);
     text_center(120, 40, buf, 2, DIM);
-    const char *name = kk_midi_track_name(KK_SLOT_PARAM);
+    /* 1.06: Live's answer is for this knob only when its index matches; until
+     * then the knob's own name and "..." (never the previous knob's value). */
+    unsigned fresh = index == param_knob;
+    const char *name = fresh ? kk_midi_track_name(KK_SLOT_PARAM) : kk_midi_track_name(KK_SLOT_KNOBS + param_knob);
     if (!name[0]) name = kk_midi_track_name(KK_SLOT_KNOBS + param_knob);
     unsigned size = 3; while (size > 1 && text_width(name, size) > 228) --size;
     text_center(120, 66, name[0] ? name : "-", size, TEXT);
-    const char *val = value == KK_FX_NONE ? "NO DEVICE" : kk_midi_track_name(KK_SLOT_VALUE);
+    const char *val = !fresh ? "..." : value == KK_FX_NONE ? "NO DEVICE" : kk_midi_track_name(KK_SLOT_VALUE);
     if (!val[0]) val = "...";
+    if (!fresh) value = 255;
     size = 6; while (size > 2 && text_width(val, size) > 228) --size;
     text_center(120, 104 + (6 - (int)size) * 4, val, size, value == KK_FX_NONE ? AMBER : GREEN);
     /* position bar */

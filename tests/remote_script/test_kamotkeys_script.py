@@ -159,6 +159,11 @@ class T(unittest.TestCase):
         del registry[:]
         self.song = Song(6)                       # fewer tracks than pads on purpose
         self.s = KamoteKeys(CInstance(self.song))
+        self.drain()
+    def drain(self):
+        """1.06: send everything the knob screen has queued (paced in Live)."""
+        self.s._flush_params()
+        while self.s._param_q: self.s._flush_params()
     def press(self, pad, ch=15): deliver((0x90 | ch, 36 + pad, 127)); deliver((0x80 | ch, 36 + pad, 0))
     def state(self, pad): return [m[2] for m in self.s.sent if m[0] == 0xBF and m[1] == STATE_CC + pad][-1]
 
@@ -269,13 +274,13 @@ class T(unittest.TestCase):
         t = self.song._tracks[1]; self.song.view.selected_track = self.song.visible_tracks[1]
         rack = Device('InstrumentGroupDevice', [Param('Macro %d' % i, 0.5, 0.0, 1.0) for i in range(1, 9)], chains=[])
         t.devices = [Device('Reverb', [Param('Dry/Wet', 0.5)]), rack]
-        self.s.sent.clear(); deliver((0xBE, 55 + 2, 64 + 10))                     # E3 +10 (1.04: 1/128 per detent)
+        self.s.sent.clear(); deliver((0xBE, 55 + 2, 64 + 10)); self.drain()   # E3 +10; 1.06: the reply on the next ticks
         self.assertAlmostEqual(rack.parameters[3].value, 0.5 + 10 / 128.0)
         self.assertIn((0xBF, NAME_CC, 9), self.s.sent); self.assertIn((0xBF, MACRO_CC, 2), self.s.sent)
         self.assertEqual([m[2] for m in self.s.sent if m[1] == MACRO_VALUE_CC], [73])
         t.devices = [Device('Operator', [Param('Osc-A Level', 0.0, 0.0, 1.0)])]   # no rack: first device's controls
-        self.s.sent.clear(); deliver((0xBE, 55, 64 + 5)); self.assertAlmostEqual(t.devices[0].parameters[1].value, 5 / 128.0)
-        t.devices = []; self.s.sent.clear(); deliver((0xBE, 55, 65))
+        self.s.sent.clear(); deliver((0xBE, 55, 64 + 5)); self.drain(); self.assertAlmostEqual(t.devices[0].parameters[1].value, 5 / 128.0)
+        t.devices = []; self.s.sent.clear(); deliver((0xBE, 55, 65)); self.drain()
         self.assertEqual([m[2] for m in self.s.sent if m[1] == MACRO_VALUE_CC], [127])   # no device
 
     def test_move_style_device_banks(self):
@@ -295,18 +300,36 @@ class T(unittest.TestCase):
                 if st == 0xBF and cc == NAME_CC: slot = v; out[slot] = ''
                 elif st == 0xBF and cc == CHAR_CC and slot is not None: out[slot] += chr(v)
             return out
-        self.s.sent.clear(); deliver((0xBE, 55, 65))
+        self.s.sent.clear(); deliver((0xBE, 55, 65)); self.drain()
         x = texts(); self.assertEqual((x[11], x[12], x[13], x[20], x[9]), ('Wavetable', 'Bank 1', 'P1', 'P8', 'P1'))
         self.assertEqual(x[10], '0.008')                                   # Live's value text
-        self.s.sent.clear(); deliver((0xBE, 64, 65)); x = texts()           # SHIFT + >: bank 2
-        self.assertEqual((x[12], x[13]), ('Bank 2', 'P9')); self.assertIn((0xBF, 120, 1), self.s.sent); self.assertIn((0xBF, 121, 3), self.s.sent)
+        self.s.sent.clear(); self.drain(); deliver((0xBE, 14, 65)); self.drain(); x = texts()   # SHIFT + >: bank 2
+        self.assertEqual((x[12], x[13]), ('Bank 2', 'P9')); self.assertIn((0xBF, 96, 1), self.s.sent); self.assertIn((0xBF, 97, 3), self.s.sent)
         deliver((0xBE, 55, 66)); self.assertAlmostEqual(synth.parameters[9].value, 2 / 128.0)   # E1 = P9 now
         sel = []
         self.song.view.select_device = lambda d: (sel.append(d), setattr(t.view, 'selected_device', d))
-        self.s.sent.clear(); deliver((0xBE, 65, 65)); x = texts()           # SHIFT + OCT +: next device
+        self.s.sent.clear(); deliver((0xBE, 15, 65)); self.drain(); x = texts()   # SHIFT + OCT +: next device
         self.assertIs(sel[-1], fx); self.assertEqual((x[11], x[13]), ('Reverb', 'Dry/Wet'))
-        deliver((0xBE, 65, 63)); self.assertIs(sel[-1], synth)
+        deliver((0xBE, 15, 63)); self.assertIs(sel[-1], synth)
         self.s.sent.clear(); deliver((0xBE, 55, 65)); self.assertAlmostEqual(synth.parameters[9].value, 3 / 128.0)   # bank 2 remembered per device
+
+    def test_knob_reply_is_coalesced_and_paced(self):
+        """1.06: many knob steps in one tick = one reply with the latest value;
+        names go out whole and at most PARAM_BUDGET messages per tick."""
+        from KamoteKeys.KamoteKeys import MACRO_VALUE_CC, PARAM_BUDGET, NAME_CC
+        t = self.song._tracks[1]; self.song.view.selected_track = self.song.visible_tracks[1]
+        t.devices = [Device('Operator', [Param('Parameter number %d' % i, 0.0) for i in range(1, 9)])]
+        for _ in range(4): self.s.update_display()
+        self.s.sent.clear()
+        for _ in range(10): deliver((0xBE, 55, 65))
+        self.s.update_display()
+        first = list(self.s.sent)
+        self.assertLessEqual(len(first), PARAM_BUDGET + 13)              # one tick: about the budget (a name is never split)
+        for _ in range(6): self.s.update_display()
+        values = [m[2] for m in self.s.sent if m[1] == MACRO_VALUE_CC]
+        self.assertEqual(values, [int(round(10 / 128.0 * 126))])          # one reply, the latest value
+        self.s.sent.clear(); deliver((0xBE, 55, 65)); self.s.update_display()
+        self.assertNotIn((0xBF, NAME_CC, 9), self.s.sent)                  # same parameter: its name is not resent
 
     def test_unmapped_rack_shows_the_instrument(self):
         """1.05: a rack without mapped macros: the knobs control the instrument inside."""
@@ -621,9 +644,10 @@ class T(unittest.TestCase):
 
     def test_sync_request_resends_everything(self):
         self.s.sent.clear(); deliver((0xBF, 127, 127))
-        self.assertIn((0xBF, HELLO_CC, 1), self.s.sent); self.assertEqual(len(self.s.sent), 26 + 6 * 6 + 2 + 1 + 1 + 21)   # 1.04: + device page (NO DEVICE, bank, 8 names, bank CCs); hello, scene, tracks, arrange, tempo x2, highlight, 16 states, clipboard x3; 0.81: 8 names + selected (none) + track number
+        self.assertIn((0xBF, HELLO_CC, 1), self.s.sent); self.assertEqual(len(self.s.sent), 26 + 6 * 6 + 2 + 1 + 1)   # 1.06: the device page is queued (paced); hello, scene, tracks, arrange, tempo x2, highlight, 16 states, clipboard x3; 0.81: 8 names + selected (none) + track number
 
     def test_only_changes_are_sent(self):
+        for _ in range(4): self.s.update_display()          # 1.06: the queued device page goes out first
         self.s.sent.clear(); self.s.update_display(); self.assertEqual(self.s.sent, [])
 
     def test_mouse_changes_are_reflected(self):
