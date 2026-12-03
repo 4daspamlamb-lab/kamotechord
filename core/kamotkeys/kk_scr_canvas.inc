@@ -31,13 +31,21 @@ static uint16_t band[FM1_SCREEN_WIDTH * BAND_ROWS];
 static int clip_x0, clip_y0, clip_x1, clip_y1;   /* current band window, [x0,x1) */
 static unsigned stride;
 
+typedef uint32_t __attribute__((may_alias)) kk_u32_alias;   /* 1.10: 32-bit stores into the 16-bit band */
 static void fill(int x, int y, int w, int h, uint16_t c)
 {
     int x0 = x > clip_x0 ? x : clip_x0, x1 = x + w < clip_x1 ? x + w : clip_x1;
     int y0 = y > clip_y0 ? y : clip_y0, y1 = y + h < clip_y1 ? y + h : clip_y1;
+    if (x1 <= x0) return;
+    uint32_t pair = (uint32_t)c | (uint32_t)c << 16;
     for (int row = y0; row < y1; ++row) {
         uint16_t *p = band + (row - clip_y0) * (int)stride + (x0 - clip_x0);
-        for (int col = x0; col < x1; ++col) *p++ = c;
+        int n = x1 - x0;
+        /* 1.10: two pixels per 32-bit store (the fill was 20 % of the screen time) */
+        if (((uintptr_t)p & 2U) && n) { *p++ = c; --n; }
+        kk_u32_alias *q = (kk_u32_alias *)(void *)p;          /* aligned now; may_alias keeps it legal */
+        for (; n >= 2; n -= 2) *q++ = pair;
+        if (n) *(uint16_t *)(void *)q = c;
     }
 }
 static inline void dot(int x, int y, uint16_t c)

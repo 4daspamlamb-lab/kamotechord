@@ -230,7 +230,8 @@ static void draw_diag(void)
 static uint16_t boot565(uint32_t c) { return C565((c >> 16) & 255, (c >> 8) & 255, c & 255); }
 static void disc(int cx, int cy, int r, uint16_t c)
 {
-    for (int dy = -r; dy <= r; ++dy) {
+    int top = clip_y0 - cy > -r ? clip_y0 - cy : -r, bottom = clip_y1 - 1 - cy < r ? clip_y1 - 1 - cy : r;
+    for (int dy = top; dy <= bottom; ++dy) {           /* 1.10: only the rows of this band */
         int w = 0; while ((w + 1) * (w + 1) + dy * dy <= r * r) ++w;
         fill(cx - w, cy + dy, 2 * w + 1, 1, c);
     }

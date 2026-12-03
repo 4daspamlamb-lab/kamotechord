@@ -126,6 +126,7 @@ enum { RIPPLES = 12, RIPPLE_MS = 1300, RIPPLE_SPEED = 9 /* pads per second */, R
        GIANT_MS = 2400, GIANT_SPEED = 5, GIANT_WIDTH = 2200, FLASH_MS = 220, RIPPLE_ATTACK_MS = 60 };
 static struct { uint32_t start; int16_t x, y; uint16_t hue; uint8_t strength, giant; } ripples[RIPPLES];
 static unsigned ripple_next;
+static uint32_t ripples_until;                         /* 1.10: no ripple lives past this: skip them all */
 void kk_led_ripple(unsigned kind, unsigned id, unsigned velocity)
 {
     int x, y;
@@ -137,6 +138,8 @@ void kk_led_ripple(unsigned kind, unsigned id, unsigned velocity)
     ripples[i].hue = (uint16_t)(x * 65535 / 7000 + 20000);
     ripples[i].strength = kind >= 2 ? 255 : (uint8_t)(170 + (velocity > 127 ? 127 : velocity) * 85 / 127);
     ripples[i].giant = kind == 2 ? 1 : kind == 3 ? 2 : 0;
+    { uint32_t end = ripples[i].start + (ripples[i].giant ? GIANT_MS : RIPPLE_MS);
+      if (!ripples_until || (int32_t)(end - ripples_until) > 0) ripples_until = end; }
 }
 static unsigned isqrt(unsigned v)
 {
@@ -157,15 +160,23 @@ static unsigned ring_level(int off, int width)
 static uint32_t ripple_colour(unsigned pad)
 {
     uint32_t now = fm1_millis(), best = 0; unsigned best_b = 0;
+    if (!ripples_until || (int32_t)(now - ripples_until) >= 0) return 0;   /* 1.10: none alive */
     int px = (int)(pad % 8) * 1000, py = (int)(pad / 8) * 1000;
     for (unsigned i = 0; i < RIPPLES; ++i) {
         uint32_t age = now - ripples[i].start, life = ripples[i].giant ? GIANT_MS : RIPPLE_MS;
         if (!ripples[i].strength || age >= life) continue;
         int dx = px - ripples[i].x, dy = py - ripples[i].y;
-        int d = (int)isqrt((unsigned)(dx * dx + dy * dy));          /* milli-pads */
         int speed = ripples[i].giant ? GIANT_SPEED : RIPPLE_SPEED, width = ripples[i].giant ? GIANT_WIDTH : RIPPLE_WIDTH;
         int radius = (int)(age * (unsigned)speed);
         if (ripples[i].giant == 2) { radius = 4600 - radius; if (radius < 0) radius = 0; }   /* inward */
+        {   /* 1.10: off both rings and the flash: no square root needed */
+            unsigned d2 = (unsigned)(dx * dx + dy * dy);
+            int lo = radius * 11 / 20 - width * 2 / 3, hi = radius + width;
+            if (radius - width < lo) lo = radius - width;
+            unsigned flash = !ripples[i].giant && age < FLASH_MS && d2 < 600U * 600U;
+            if (!flash && (d2 >= (unsigned)hi * (unsigned)hi || (lo > 0 && d2 <= (unsigned)lo * (unsigned)lo))) continue;
+        }
+        int d = (int)isqrt((unsigned)(dx * dx + dy * dy));          /* milli-pads */
         unsigned ring = ring_level(d - radius, width);
         unsigned echo = ring_level(d - radius * 11 / 20, width * 2 / 3) / 2;   /* a second, inner ring */
         if (echo > ring) ring = echo;
@@ -173,6 +184,7 @@ static uint32_t ripple_colour(unsigned pad)
         fade = 255U - (255U - fade) * (255U - fade) / 255U;           /* stays bright longer */
         unsigned b = ring * fade / 255U * ripples[i].strength / 255U;
         if (age < RIPPLE_ATTACK_MS) b = b * (age + 8U) / (RIPPLE_ATTACK_MS + 8U);   /* 0.96: eased in, never a hard on */
+        if (b <= best_b && (ripples[i].giant || age >= FLASH_MS || d >= 600)) continue;   /* 1.10: cannot win: no colour maths */
         uint32_t colour;
         if (ripples[i].giant) colour = scale(hue16((uint16_t)(age * 30U + (unsigned)d * 9U)), b);   /* rainbow */
         else colour = scale(hue16((uint16_t)(ripples[i].hue + age * 20U)), b);
@@ -263,7 +275,12 @@ void kk_led_service(uint32_t boot_ms)
         if (level != levels[id]) { levels[id] = (uint8_t)level; smk37_led_level(id, level); }
     }
     uint32_t now = fm1_millis();
-    static uint32_t mix_ms; static unsigned mix_lin;
+    static uint32_t mix_ms, render_ms; static unsigned mix_lin, rendered;
+    /* 1.10: pad colours are worked out at most every 4 ms (250 a second; the
+     * whole frame is resent every 25 ms anyway): the control loop no longer
+     * spends half its time on LED maths. A press still shows within 4 ms. */
+    if (rendered && now - render_ms < 4U) { smk37_rgb_service(); return; }
+    rendered = 1; render_ms = now;
     {
         uint32_t dt = now - mix_ms > 100U ? 100U : now - mix_ms;
         mix_ms = now;

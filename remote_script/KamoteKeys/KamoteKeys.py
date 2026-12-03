@@ -33,6 +33,10 @@ from __future__ import absolute_import, print_function, unicode_literals
 
 import time
 from collections import deque
+try:                                     # 1.10: Live's device banks, imported once
+    from _Generic.Devices import parameter_banks, parameter_bank_names, best_of_parameter_bank
+except Exception:
+    parameter_banks = parameter_bank_names = best_of_parameter_bank = None
 
 from _Framework.ControlSurface import ControlSurface
 from _Framework.ButtonElement import ButtonElement
@@ -179,6 +183,7 @@ class KamoteKeys(ControlSurface):
         self._heal_tick = self._heal_next = 0   # 1.08: slow re-send of the page names
         self._param_dirty = None         # 1.06: knob turned since the last tick (its reply is coalesced)
         self._reply_index, self._reply_time, self._reply_count = None, 0.0, 0   # 1.09: last answer (knob, time)
+        self._tick_cache = None          # 1.10: lists from Live, kept for one display tick only
         self._knob_undo_at = None        # time of the last knob step while a knob undo step is open
         self._rec_quant = None           # launch quantization to put back afterwards
         self._board_sent = None
@@ -360,7 +365,7 @@ class KamoteKeys(ControlSurface):
                 self._status('KamoteKeys: nothing copied yet')
             else:
                 try:
-                    source = list(list(self.song().visible_tracks)[self._clip_copy[0]].clip_slots)[self._clip_copy[1]]
+                    source = list(self._visible_tracks()[self._clip_copy[0]].clip_slots)[self._clip_copy[1]]
                     if (self._clip_copy[0], self._clip_copy[1]) != (self._track + pad % TRACKS, self._scene + pad // TRACKS):
                         source.duplicate_clip_to(slot)
                         self._status('KamoteKeys: pasted into %s scene %d' % (track.name, self._scene + pad // TRACKS + 1))
@@ -482,13 +487,35 @@ class KamoteKeys(ControlSurface):
             self._transport(cc)
 
     # -------------------------------------------------------------- clips
+    # --------------------------------------- 1.10: per-tick list cache
+    # Live hands out a fresh list (and fresh objects) on every access to
+    # visible_tracks / scenes / clip_slots. One display tick asked for them
+    # dozens of times (16 pads, names, highlight, scene states); now once.
+    # Only inside update_display: button presses always see Live as it is.
+    def _cached(self, key, make):
+        cache = self._tick_cache
+        if cache is None:
+            return make()
+        if key not in cache:
+            cache[key] = make()
+        return cache[key]
+
+    def _visible_tracks(self):
+        return self._cached('tracks', lambda: list(self.song().visible_tracks))
+
+    def _scene_list(self):
+        return self._cached('scenes', lambda: list(self.song().scenes))
+
+    def _track_slots(self, index, track):
+        return self._cached(('slots', index), lambda: list(track.clip_slots))
+
     def _slot(self, pad):
-        tracks = list(self.song().visible_tracks)
+        tracks = self._visible_tracks()
         index, scene = self._track + pad % TRACKS, self._scene + pad // TRACKS
         if index >= len(tracks):
             return None, None
         track = tracks[index]
-        slots = list(track.clip_slots)
+        slots = self._track_slots(index, track)
         if scene >= len(slots):
             return track, None
         return track, slots[scene]
@@ -566,14 +593,14 @@ class KamoteKeys(ControlSurface):
         view = song.view
         try:
             view.selected_track = track
-            view.selected_scene = list(song.scenes)[self._scene + pad // TRACKS]
+            view.selected_scene = self._scene_list()[self._scene + pad // TRACKS]
             view.highlighted_clip_slot = slot
         except Exception:
             pass
         # Compare by position: Live hands out a new Python object for a track
         # on every access, so identity ('is') never matches.
         armed = False
-        for index, other in enumerate(list(song.visible_tracks)):
+        for index, other in enumerate(self._visible_tracks()):
             if not getattr(other, 'can_be_armed', False):
                 continue
             mine = index == self._track + pad % TRACKS
@@ -585,7 +612,7 @@ class KamoteKeys(ControlSurface):
             ' (armed: press Session Record to record)' if armed else ' (track cannot record)'))
 
     def _scroll(self, delta):
-        scenes = list(self.song().scenes)
+        scenes = self._scene_list()
         last = max(0, len(scenes) - 1)
         new = max(0, min(last, self._scene + delta))
         if new != self._scene:
@@ -605,7 +632,7 @@ class KamoteKeys(ControlSurface):
         """Scene Mode (0.99): select and launch scene `index` (it starts at the
         launch quantization: the scene that plays next)."""
         song = self.song()
-        scenes = list(song.scenes)
+        scenes = self._scene_list()
         if not 0 <= index < len(scenes):
             self._status('KamoteKeys: no scene %d' % (index + 1))
             return
@@ -618,14 +645,14 @@ class KamoteKeys(ControlSurface):
     def _scene_state(self, index):
         """Scene Mode pad colour: queued, playing (all its clips play), stopped (has clips) or empty."""
         song = self.song()
-        scenes = list(song.scenes)
+        scenes = self._scene_list()
         if not 0 <= index < len(scenes):
             return EMPTY
         if getattr(scenes[index], 'is_triggered', False):
             return QUEUED
         clips = playing = 0
-        for track in list(song.visible_tracks):
-            slots = list(getattr(track, 'clip_slots', []) or [])
+        for t, track in enumerate(self._visible_tracks()):
+            slots = self._track_slots(t, track)
             if index >= len(slots):
                 continue
             slot = slots[index]
@@ -642,7 +669,7 @@ class KamoteKeys(ControlSurface):
     def _launch_scene(self):
         song = self.song()
         scene = song.view.selected_scene
-        scenes = list(song.scenes)
+        scenes = self._scene_list()
         index = next((i for i, x in enumerate(scenes) if self._same(x, scene)), None)
         if index is not None and index in self._arranged():
             self._launch_arranged(index)      # 0.66: the tracks chosen in Scene Arrange
@@ -851,7 +878,8 @@ class KamoteKeys(ControlSurface):
                     for i in range(0, len(macros), 8)] or [('Macros', [None] * 8)]
         banks = []
         try:
-            from _Generic.Devices import parameter_banks, parameter_bank_names, best_of_parameter_bank
+            if parameter_banks is None:
+                raise ImportError('no _Generic.Devices')
             best = [p for p in best_of_parameter_bank(device)]
             if any(p is not None for p in best):
                 banks.append(('Best of', (best + [None] * 8)[:8]))
@@ -1076,9 +1104,9 @@ class KamoteKeys(ControlSurface):
         playing), then select and arm the next track at the same scene."""
         song = self.song()
         view = song.view
-        tracks = list(song.visible_tracks)
+        tracks = self._visible_tracks()
         t = next((i for i, x in enumerate(tracks) if self._same(x, view.selected_track)), None)
-        scenes = list(song.scenes)
+        scenes = self._scene_list()
         s = next((i for i, x in enumerate(scenes) if self._same(x, view.selected_scene)), 0)
         if t is None:
             return
@@ -1290,9 +1318,9 @@ class KamoteKeys(ControlSurface):
         an occupied slot is swapped with it). The moved clip stays selected."""
         song = self.song()
         view = song.view
-        tracks = list(song.visible_tracks)
+        tracks = self._visible_tracks()
         t = next((i for i, x in enumerate(tracks) if self._same(x, view.selected_track)), None)
-        scenes = list(song.scenes)
+        scenes = self._scene_list()
         s = next((i for i, x in enumerate(scenes) if self._same(x, view.selected_scene)), None)
         if t is None or s is None:
             self._status('KamoteKeys: select a clip to move')
@@ -1312,11 +1340,11 @@ class KamoteKeys(ControlSurface):
                 source.duplicate_clip_to(dest)
                 spare.duplicate_clip_to(source)
                 spare.delete_clip()
-                song.delete_scene(len(list(song.scenes)) - 1)
+                song.delete_scene(len(self._scene_list()) - 1)
             else:
                 source.duplicate_clip_to(dest)
                 source.delete_clip()
-            view.selected_scene = list(song.scenes)[target]
+            view.selected_scene = self._scene_list()[target]
             view.highlighted_clip_slot = dest
             if not (self._scene <= target < self._scene + SCENES):
                 self._scene = max(0, min(len(scenes) - SCENES, target if delta > 0 else target - 1))
@@ -1331,7 +1359,7 @@ class KamoteKeys(ControlSurface):
         # 8-track view follows it but never shows past the last track (Live's
         # session box cannot either, which made the view jump back before).
         song = self.song()
-        tracks = list(song.visible_tracks)
+        tracks = self._visible_tracks()
         if not tracks:
             return
         current = next((i for i, x in enumerate(tracks) if self._same(x, song.view.selected_track)), None)
@@ -1360,7 +1388,7 @@ class KamoteKeys(ControlSurface):
     def _keep_selected_in_view(self):
         try:
             song = self.song()
-            tracks = list(song.visible_tracks)
+            tracks = self._visible_tracks()
             current = next((i for i, x in enumerate(tracks) if self._same(x, song.view.selected_track)), None)
         except Exception:
             return
@@ -1414,18 +1442,18 @@ class KamoteKeys(ControlSurface):
         stored = self._arranged().get(scene)
         if stored is not None:
             return stored
-        tracks = list(self.song().visible_tracks)
+        tracks = self._visible_tracks()
         return set(i for i, t in enumerate(tracks) if scene < len(list(t.clip_slots)) and list(t.clip_slots)[scene].has_clip)
 
     def _arrange_state(self, pad):
-        tracks = list(self.song().visible_tracks)
+        tracks = self._visible_tracks()
         index, scene = self._track + pad % TRACKS, self._scene + pad // TRACKS
-        if index >= len(tracks) or scene >= len(list(self.song().scenes)) or self._source_slot(tracks[index], scene) is None:
+        if index >= len(tracks) or scene >= len(self._scene_list()) or self._source_slot(tracks[index], scene) is None:
             return ARR_NONE
         return ARR_ON if index in self._scene_tracks(scene) else ARR_OFF
 
     def _arrange_toggle(self, pad):
-        tracks = list(self.song().visible_tracks)
+        tracks = self._visible_tracks()
         index, scene = self._track + pad % TRACKS, self._scene + pad // TRACKS
         if index >= len(tracks) or self._source_slot(tracks[index], scene) is None:
             self._status('KamoteKeys: that track has no clip')
@@ -1440,7 +1468,7 @@ class KamoteKeys(ControlSurface):
     def _launch_arranged(self, scene):
         song = self.song()
         chosen = self._scene_tracks(scene)
-        for index, track in enumerate(list(song.visible_tracks)):
+        for index, track in enumerate(self._visible_tracks()):
             try:
                 source = self._source_slot(track, scene) if index in chosen else None
                 if source is not None:
@@ -1534,7 +1562,7 @@ class KamoteKeys(ControlSurface):
         """Pad (0..15) showing Live's highlighted slot, or 127."""
         if self._clip_pads == SCENE_PADS:     # 0.99: the selected scene
             try:
-                scenes = list(self.song().scenes)
+                scenes = self._scene_list()
                 s = next((i for i, x in enumerate(scenes) if self._same(x, self.song().view.selected_scene)), None)
             except Exception:
                 return 127
@@ -1542,8 +1570,8 @@ class KamoteKeys(ControlSurface):
         try:
             song = self.song()
             view = song.view
-            tracks = list(song.visible_tracks)[self._track:self._track + TRACKS]
-            scenes = list(song.scenes)
+            tracks = self._visible_tracks()[self._track:self._track + TRACKS]
+            scenes = self._scene_list()
             t = next((i for i, x in enumerate(tracks) if self._same(x, view.selected_track)), None)
             s = next((i for i, x in enumerate(scenes) if self._same(x, view.selected_scene)), None)
         except Exception:
@@ -1568,12 +1596,12 @@ class KamoteKeys(ControlSurface):
         """Names of the 8 tracks shown (slots 0-7) and of Live's selected track (slot 8)."""
         try:
             song = self.song()
-            tracks = list(song.visible_tracks)
+            tracks = self._visible_tracks()
             shown = tracks[self._track:self._track + TRACKS]
             selected = song.view.selected_track
             names = [self._ascii(t.name) for t in shown] + [''] * (TRACKS - len(shown))
             if self._clip_pads == SCENE_PADS:  # 0.99 Scene Mode: the 8 scenes' names
-                scenes = list(song.scenes)[self._scene:self._scene + TRACKS]
+                scenes = self._scene_list()[self._scene:self._scene + TRACKS]
                 names = [self._ascii(getattr(x, 'name', '')) for x in scenes] + [''] * (TRACKS - len(scenes))
             names.append(self._ascii(getattr(selected, 'name', '')))
             number = next((i + 1 for i, x in enumerate(tracks) if self._same(x, selected)), 0)
@@ -1651,6 +1679,13 @@ class KamoteKeys(ControlSurface):
         self._refresh_clipboard()
 
     def update_display(self):
+        self._tick_cache = {}
+        try:
+            self._update_display()
+        finally:
+            self._tick_cache = None
+
+    def _update_display(self):
         ControlSurface.update_display(self)
         # Polling catches every change: mouse, other controllers, follow
         # actions, project loads and track insertion or reordering.

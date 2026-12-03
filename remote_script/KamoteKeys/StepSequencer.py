@@ -475,9 +475,23 @@ class StepSequencer(object):
         codes = []
         playhead = self._playhead_step()
         end = self._start() + self._length()
+        # 1.10: the notes sorted into the 16 steps of the page in ONE pass (was
+        # two passes over the whole clip per pad, ~10 times a second).
+        step, t0 = self._step(), self._step_time(0)
+        own, others, mine = [[] for _ in range(PADS)], [set() for _ in range(PADS)], []
+        if self._clip is not None:
+            for n in self._notes:
+                if n.pitch == self._pitch:
+                    mine.append(n)
+                k = int(math.floor((n.start_time - t0 + EPS) / step))
+                if 0 <= k < PADS and t0 + k * step - EPS <= n.start_time < t0 + k * step + step - EPS:
+                    if n.pitch == self._pitch:
+                        own[k].append(n)
+                    else:
+                        others[k].add(n.pitch)
         for i in range(PADS):
             t = self._step_time(i)
-            notes = self._notes_at(t) if self._clip is not None else []
+            notes = own[i]
             if self._slot is None or t >= end - EPS:
                 code = C_OUTSIDE
             elif i in self._held:
@@ -488,13 +502,11 @@ class StepSequencer(object):
                 code = C_RATCHET                                 # repeated step (2x / 3x)
             elif notes:
                 code = _velocity_code(max(n.velocity for n in notes))
-            elif self._covered(t):
-                code = C_TIE
+            elif any(n.start_time < t - EPS and n.start_time + n.duration > t + EPS for n in mine):
+                code = C_TIE                                     # inside a longer note of this sound
             else:
                 # 0.62: other sounds on this step show as a violet tint, stronger with more of them.
-                others = len(set(n.pitch for n in self._notes if n.pitch != self._pitch
-                                 and t - EPS <= n.start_time < t + self._step() - EPS))
-                code = C_GHOST_1 + min(3, others) - 1 if others else C_EMPTY
+                code = C_GHOST_1 + min(3, len(others[i])) - 1 if others[i] else C_EMPTY
             codes.append(code)
         return codes
 

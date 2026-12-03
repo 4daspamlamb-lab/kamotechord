@@ -53,6 +53,17 @@ static void draw_piano(void)
     /* 0.84: Normal Mode with nothing sounding also marks the chosen scale
      * (root cyan, other scale notes teal). */
     unsigned scale_view = kk.mode == KK_MODE_KEY_SCALE || kk_pad_scale_on_keys() || kk.mode == KK_MODE_NORMAL || kk.mode == KK_MODE_PAD_SCALE;   /* 0.93: also while keys sound (no blinking) */
+    /* 1.10: once per band, not per pixel: which notes sound, which pitch
+     * classes are in the scale, and the four tint colours. */
+    uint32_t on[4] = {0, 0, 0, 0};
+    for (unsigned i = 0; i < sounding_n; ++i) if (sounding[i] < 128) on[sounding[i] >> 5] |= 1U << (sounding[i] & 31U);
+    unsigned in_scale = 0;
+    for (unsigned pc = 0; pc < 12; ++pc) if (kk_in_scale(&kk.scale, 60 + (int)pc)) in_scale |= 1U << ((60U + pc) % 12U);
+    if (!scale_view) in_scale = 0;
+    unsigned root = kk.scale.root % 12U;
+    const uint16_t black_tint[2][2] = {{blend565(BLACK_KEY, TEAL, 60), blend565(BLACK_KEY, TEAL, 200)}, {blend565(BLACK_KEY, CYAN, 60), blend565(BLACK_KEY, CYAN, 200)}};
+    const uint16_t white_tint[2] = {blend565(WHITE_KEY, TEAL, 34), blend565(WHITE_KEY, CYAN, 34)};
+#define SOUNDING(n) ((on[(n) >> 5] >> ((n) & 31)) & 1U)
     for (int y = clip_y0; y < clip_y1; ++y) {
         if (y < PIANO_TOP || y >= PIANO_TOP + WHITE_H) continue;
         int ky = y - PIANO_TOP;
@@ -71,21 +82,20 @@ static void draw_piano(void)
                 else if (within < BK - BK / 2 && idx != 0 && idx != 3) black = note - 1;
             }
             if (black >= 0) {
-                c = black <= 127 && is_sounding(black) ? note_colour(black) : BLACK_KEY;
-                if (c == BLACK_KEY && scale_view && black <= 127 && kk_in_scale(&kk.scale, black)) {
+                c = black <= 127 && SOUNDING(black) ? note_colour(black) : BLACK_KEY;
+                if (c == BLACK_KEY && black <= 127 && ((in_scale >> (black % 12)) & 1U)) {
                     /* 0.89: the whole scale key is tinted, with a brighter mark at its tip. */
-                    uint16_t hue = (unsigned)black % 12 == kk.scale.root ? CYAN : TEAL;
                     unsigned mark = ky > BLACK_H - 9 && ky < BLACK_H - 3 && within != WK - BK / 2 && within != BK - BK / 2 - 1;
-                    c = blend565(BLACK_KEY, hue, mark ? 200 : 60);
+                    c = black_tint[(unsigned)black % 12 == root][mark];
                 }
             } else {
                 if (note > 127) c = FAINT;
-                else if (is_sounding(note)) c = note_colour(note);
-                else if (scale_view && kk_in_scale(&kk.scale, note)) {
+                else if (SOUNDING(note)) c = note_colour(note);
+                else if ((in_scale >> (note % 12)) & 1U) {
                     /* 0.89: a soft tint over the whole key and a clear mark near the bottom. */
-                    uint16_t hue = (unsigned)note % 12 == kk.scale.root ? CYAN : TEAL;
+                    unsigned is_root = (unsigned)note % 12 == root;
                     unsigned mark = ky > WHITE_H - 11 && ky < WHITE_H - 4 && within > 3 && within < WK - 3;
-                    c = mark ? hue : blend565(WHITE_KEY, hue, 34);
+                    c = mark ? (is_root ? CYAN : TEAL) : white_tint[is_root];
                 }
                 if (within == 0) c = KEY_LINE;
                 if (ky == WHITE_H - 1) c = KEY_LINE;
@@ -94,6 +104,7 @@ static void draw_piano(void)
             dot(x, y, c);
         }
     }
+#undef SOUNDING
     /* Octave labels under each C ("C4"). */
     int first = offset / (7 * WK);
     for (int octave = first; octave <= first + 3; ++octave) {
